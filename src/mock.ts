@@ -18,7 +18,7 @@ function hash01(s: string, salt = 0): number {
   return ((h >>> 0) % 100000) / 100000;
 }
 
-interface Row { ts: Naive; line: boolean; pvW: number; loadW: number; soc: number; chgA: number; disA: number }
+interface Row { ts: Naive; out: boolean; line: boolean; pvW: number; loadW: number; soc: number; chgA: number; disA: number }
 
 export class MockWorld {
   private days = new Map<string, Row[]>();
@@ -65,16 +65,19 @@ export class MockWorld {
       const rad = MockWorld.clearSky(h) * this.clearness(date, h);
       const pvW = Math.round(PANEL_W * ACTUAL_PR * (rad / 1000));
       const loadW = Math.round(MockWorld.loadAt(date, h));
+      // Load-shedding on some evenings: WAPDA is gone, so the battery carries the house whatever its level.
+      const out = hash01(date, 13) > 0.55 && h >= 19.5 && h < 20.75;
+      if (out) line = false;
       let chg = 0, dis = 0;
       if (!line) {
         const net = pvW - loadW;
         if (net >= 0) { const dSoc = (net * dtH * 0.92 / BATT_WH) * 100; chg = Math.min(dSoc, 100 - soc); soc += chg; }
-        else { dis = (-net * dtH / 0.92 / BATT_WH) * 100; soc -= dis; if (soc <= FLOOR) { soc = FLOOR; line = true; } }
+        else { dis = (-net * dtH / 0.92 / BATT_WH) * 100; soc -= dis; if (out) soc = Math.max(5, soc); else if (soc <= FLOOR) { soc = FLOOR; line = true; } }
       } else {
         const dSoc = (pvW * dtH * 0.92 / BATT_WH) * 100; chg = Math.min(dSoc, 100 - soc); soc += chg;
         if (soc >= 40 || (pvW > loadW + 200 && soc >= 25)) line = false;
       }
-      rows.push({ ts: day0 + k * 300, line, pvW, loadW, soc, chgA: Math.round((chg / 100 * BATT_WH / dtH) / 25.6 * 10) / 10, disA: Math.round((dis / 100 * BATT_WH / dtH) / 25.6 * 10) / 10 });
+      rows.push({ ts: day0 + k * 300, out, line, pvW, loadW, soc, chgA: Math.round((chg / 100 * BATT_WH / dtH) / 25.6 * 10) / 10, disA: Math.round((dis / 100 * BATT_WH / dtH) / 25.6 * 10) / 10 });
     }
     this.days.set(date, rows);
     return rows;
@@ -111,7 +114,7 @@ function fields(r: Row): string[] {
   const ts = `${dateStr(r.ts)} ${hhmm(r.ts)}:00`;
   return [
     ts, r.line ? 'Line Mode' : 'Battery Mode', r.pvW > 0 ? String(Math.round(150 + r.pvW / 40)) : '0', String(r.pvW), String(r.loadW),
-    String(Math.round(r.loadW / 50)), String(228 + Math.round(hash01(ts) * 6)), String(Math.round(r.soc)),
+    String(Math.round(r.loadW / 50)), r.out ? '0' : String(228 + Math.round(hash01(ts) * 6)), String(Math.round(r.soc)),
     (22.5 + (5 * r.soc) / 100).toFixed(1), String(r.chgA), String(r.disA),
   ];
 }

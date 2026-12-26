@@ -148,6 +148,7 @@ export interface GridSpan {
   kwh: number;
   reason: SpanReason;
 }
+export interface Outage { start: string; end: string; minutes: number; battStart: number | null; battEnd: number | null; kwh: number; ongoing: boolean }
 export interface OverloadEvent { start: string; end: string; minutes: number; peakW: number; peakPct: number | null }
 export interface HourStat { hour: number; avgLoadW: number; avgPvW: number; gridMinutes: number; samples: number; battPct: number | null }
 
@@ -166,6 +167,8 @@ export interface DayReport {
   batteryMaxPct: number | null;
   gridSpans: GridSpan[];
   overloadEvents: OverloadEvent[];
+  /** Load-shedding: stretches with no WAPDA at the inverter. Null when this model does not report its input voltage. */
+  outages: Outage[] | null;
   hourly: HourStat[];
   insights: Insight[];
 }
@@ -243,6 +246,11 @@ export function analyzeDay(samples: Sample[], s: EnergySettings, date: string): 
 
   const limitW = s.inverterKw > 0 ? (s.inverterKw * 1000 * s.overloadPct) / 100 : null;
   const isOver = (p: Sample) => (p.loadPct !== null && p.loadPct >= s.overloadPct) || (limitW !== null && p.loadW >= limitW);
+  const outages: Outage[] | null = samples.some((p) => p.gridV !== null) ? runs(samples, (p) => p.gridV !== null && p.gridV < 100).map(([a, b]) => {
+    let hrs = 0, wh = 0;
+    for (let k = a; k <= b; k++) { hrs += dt[k]; wh += samples[k].loadW * dt[k]; }
+    return { start: hhmm(samples[a].ts), end: hhmm(samples[b].ts + Math.round(dt[b] * 3600)), minutes: Math.round(hrs * 60), battStart: samples[a].battPct, battEnd: samples[b].battPct, kwh: r2(wh / 1000), ongoing: b === samples.length - 1 };
+  }) : null;
   const overloadEvents: OverloadEvent[] = runs(samples, isOver).map(([a, b]) => {
     let hrs = 0, peakW = 0, peakPct: number | null = null;
     for (let k = a; k <= b; k++) {
@@ -283,6 +291,7 @@ export function analyzeDay(samples: Sample[], s: EnergySettings, date: string): 
     batteryMaxPct: bmax,
     gridSpans,
     overloadEvents,
+    outages,
     hourly,
     insights: [],
   };

@@ -30,18 +30,19 @@ let inv = null, invError = '', otherDay = null, devices = null, devError = '', a
 // Grey shapes where the content will be, while the inverter is being asked.
 const sk = (w, h = 16) => `<span class="skel" aria-hidden="true" style="width:${w};height:${h}px"></span>`;
 const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
-const FILLED = ['use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices', 'advanced'];
+const FILLED = ['review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices', 'advanced'];
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
   $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = true;
-  $('day-wapda').innerHTML = skRows(2); $('day-loads').innerHTML = skRows(2);
+  $('day-wapda').innerHTML = skRows(2); $('day-loads').innerHTML = skRows(2); $('day-outages').innerHTML = skRows(1);
 }
 function skeletons() {
   $('use-block').hidden = $('sun-block').hidden = false; $('forecast-block').hidden = true;
   $('use-title').innerHTML = sk('62%', 26); $('use').innerHTML = sk('100%', 264); $('use-words').innerHTML = sk('72%'); $('use-details').innerHTML = '';
   $('todo').innerHTML = skRows(2); $('sun').innerHTML = sk('100%', 38) + sk('100%', 38) + sk('100%', 38);
   $('week').innerHTML = [70, 110, 85, 140, 60, 120, 95].map((h) => sk('auto', h)).join('');
+  $('review').innerHTML = `<ul class="review">${skRows(3)}</ul>`;
   skeletonDay();
 }
 
@@ -168,6 +169,11 @@ function renderDays() {
     dayIndex = +b.dataset.i; otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked; renderDays(); $('week').children[dayIndex].focus({ preventScroll: true });
   }));
 
+  const group = (name, cls, list) => (list.length ? `<h3>${name}</h3><ul class="review ${cls}">${list.map((r) => `<li><i></i><div><b>${esc(nb(r.title))}</b><p>${esc(nb(r.body))}</p></div></li>`).join('')}</ul>` : '');
+  const rev = plan.review ?? [];
+  $('review-block').hidden = !rev.length;
+  $('review').innerHTML = group('Needs attention', 'bad', rev.filter((r) => !r.good)) + group('Going well', 'good', rev.filter((r) => r.good));
+
   $('day-pick').max = plan.generatedAt.slice(0, 10);
   const d = otherDay ?? days[dayIndex], price = plan.settings.tariffPerKwh;
   const cost = (kwh) => (price > 0 ? `, ${rs(kwh * price)}` : '');
@@ -183,6 +189,9 @@ function renderDays() {
     if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide to read any hour.';
   }
   $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'It did not run at all.' : 'No readings.'}</li>`;
+  const lasted = (m) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} min`);
+  $('outage-block').hidden = d.outages == null;
+  $('day-outages').innerHTML = (d.outages ?? []).length ? d.outages.map((c) => `<li><time><b>${hm(c.start)}</b>${c.ongoing && !otherDay && d === days[days.length - 1] ? 'still off' : `to ${hm(c.end)}`}</time><div><h3>${lasted(c.minutes)} without WAPDA</h3><p>${nb(`${c.battStart != null && c.battEnd != null ? `The battery went from ${Math.round(c.battStart)}% to ${Math.round(c.battEnd)}%` : 'The battery carried the house'}${c.kwh >= 0.05 ? `, giving ${c.kwh.toFixed(1)} kWh` : ''}.`)}</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'WAPDA did not go off.' : 'No readings.'}</li>`;
   $('day-loads').innerHTML = d.loads.length ? d.loads.map((e) => `<li><h3>${esc(guessName(e.guess))}</h3><span class="kwh">${e.kwh.toFixed(1)} kWh</span><p>${nb(`${watts(e.watts)} from ${hm(e.start)} ${e.ongoing ? 'and still running' : `to ${hm(e.end)}`}`)}. ${e.onGridPct >= 95 ? 'All on WAPDA.' : e.onGridPct >= 5 ? `${e.onGridPct}% on WAPDA.` : 'No WAPDA.'}</p></li>`).join('') + '<li class="none" style="display:block">Names are guesses from the size and length of each load.</li>' : `<li class="none" style="display:block">${has ? 'No big loads.' : 'No readings.'}</li>`;
 }
 

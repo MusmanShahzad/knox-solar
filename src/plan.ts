@@ -7,6 +7,8 @@ import {
 import { Naive, dateStr, fmtFull, hourOf, nowNaive, startOfDay } from './naive.js';
 import { Flow, flowOf, sumFlow } from './flow.js';
 import { Suggested, suggest } from './guess.js';
+import { ReviewItem, buildReview } from './review.js';
+import type { Outage } from './planner.js';
 import { LoadEvent, detectLoads } from './appliances.js';
 import { Action, Hero, REASON, buildActions, buildHero } from './voice.js';
 import { plainName, type InverterClient, type PlantInfo, type Readings } from './inverter.js';
@@ -34,6 +36,8 @@ export interface DayDetail extends DaySummary {
   loads: LoadEvent[];
   /** kWh along each path. */
   flow: Flow;
+  /** Load-shedding that day; null when the inverter does not report it. */
+  outages: Outage[] | null;
 }
 
 export interface Money {
@@ -69,6 +73,8 @@ export interface Plan {
   assumed: string[];
   /** Things the scheduled check keeps an eye on. */
   watch: Watch;
+  /** The week in a few lines: what goes well and what needs attention. */
+  review: ReviewItem[];
   assessment: Assessment;
   calibration: number;
   today: DayReport;
@@ -142,6 +148,7 @@ export function dayDetail(d: Sample[], s: EnergySettings, date: string): DayDeta
     wapda: r.gridSpans.filter((g) => g.minutes >= 10 && g.kwh >= 0.05).map((g) => ({ start: g.start, end: g.end, minutes: g.minutes, kwh: g.kwh, why: REASON[g.reason] })),
     loads: detectLoads(d).slice(0, 5),
     flow: sumFlow(d, durationsH(d)),
+    outages: r.outages,
   };
 }
 
@@ -183,7 +190,8 @@ export function composePlan(i: PlanInputs): Plan {
   }
 
   const details: DayDetail[] = days.map((d, k) => dayDetail(d, s, dateStr(i.now - k * 86400))).reverse();
-  const week: DaySummary[] = details.map(({ hours: _h, wapda: _w, loads: _l, flow: _f, ...d }) => d);
+  const week: DaySummary[] = details.map(({ hours: _h, wapda: _w, loads: _l, flow: _f, outages: _o, ...d }) => d);
+  const review = buildReview(days.map((d, k) => ({ report: analyzeDay(d, s, dateStr(i.now - k * 86400)), loads: detectLoads(d) })).reverse(), s, i.faults ?? null, i.now);
 
   let money: Money | null = null;
   if (s.tariffPerKwh > 0) {
@@ -242,6 +250,7 @@ export function composePlan(i: PlanInputs): Plan {
     latest: liveOut,
     unreadable: !liveOut && !!i.unreadable,
     assumed: i.assumed ?? [],
+    review,
     watch: { faults: i.faults ?? null, setup: i.setup ?? {}, swaps: countSwaps([...i.yesterday, ...today], i.now - 3 * 3600) },
     assessment: assess(latest, sim, s, profile, i.now, trimW),
     calibration: Math.round(calib * 100) / 100,

@@ -37,6 +37,20 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
     if (hourOf(now) >= 17 && hourOf(now) < 21) out.push({ key: 'held-tonight', level: 'warn', title: 'Tonight will run on WAPDA', text: `The battery did not charge up enough today. ${volts} It will stay on WAPDA until the sun charges it tomorrow.`, cooldownMin: 20 * 60 });
   }
 
+  // Load-shedding: say when it starts, when the battery is running out, and how it went once WAPDA is back.
+  const cuts = [...(plan.yesterday.outages ?? []).map((c) => ({ ...c, date: plan.yesterday.date })), ...(plan.today.outages ?? []).map((c) => ({ ...c, date: plan.today.date }))];
+  const cut = cuts[cuts.length - 1], span = (m: number) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} minutes`);
+  if (l && l.ageMin <= 20 && l.gridUp === false) {
+    const draw = Math.max(50, l.loadW - l.pvW), left = plan.settings.batteryKwh > 0 && l.battPct !== null ? (Math.max(0, l.battPct - 5) / 100) * plan.settings.batteryKwh * 1000 * 0.9 / draw : null;
+    const eta = left === null ? '' : ` That is about ${left >= 1.5 ? `${Math.round(left)} hours` : `${Math.max(5, Math.round(left * 12) * 5)} minutes`} at the current use.`;
+    const batt = l.battPct === null ? '' : ` The battery has ${Math.round(l.battPct)}%.`;
+    out.push({ key: `outage:${cut?.ongoing ? `${cut.date} ${cut.start}` : 'now'}`, level: 'warn', title: 'Load-shedding: the house is on the battery', text: `WAPDA went off${cut?.ongoing ? ` at ${cut.start}` : ''}.${batt}${l.pvW > l.loadW ? ' The sun is covering the house for now.' : eta}`, cooldownMin: 6 * 60 });
+    if (l.pvW <= l.loadW && ((left !== null && left <= 1) || (l.battPct !== null && l.battPct <= 20))) out.push({ key: 'outage-low', level: 'critical', title: 'Battery running out in load-shedding', text: `${batt.trim()}${eta} Switch off what you can.`.trim(), cooldownMin: 45 });
+  } else if (l && l.gridUp && cut && !cut.ongoing && cut.minutes >= 5) {
+    const ended = parseNaive(`${cut.date} ${cut.end}:00`);
+    if (ended !== null && now - ended >= 0 && now - ended <= 45 * 60) out.push({ key: `outage-end:${cut.date} ${cut.end}`, level: 'info', title: 'WAPDA is back', text: `Load-shedding lasted ${span(cut.minutes)}, from ${cut.start} to ${cut.end}.${cut.battStart !== null && cut.battEnd !== null ? ` The battery went from ${Math.round(cut.battStart)}% to ${Math.round(cut.battEnd)}%.` : ''}`, cooldownMin: 24 * 60 });
+  }
+
   // The inverter's own fault log: each new entry once.
   for (const f of plan.watch.faults ?? []) {
     const at = parseNaive(f.at);

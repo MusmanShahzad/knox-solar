@@ -10,7 +10,7 @@ export const settings = (o: Partial<EnergySettings> = {}): EnergySettings => ({
 });
 
 export function sample(ts: string, pvW: number, loadW: number, battPct: number, onBattery: boolean): Sample {
-  return { ts: n(ts), pvW, loadW, battPct, loadPct: loadW / 50, gridV: onBattery ? 0 : 230, onBattery };
+  return { ts: n(ts), pvW, loadW, battPct, loadPct: loadW / 50, gridV: 230, onBattery };
 }
 
 /** 5-minute samples for whole hours [from, to). */

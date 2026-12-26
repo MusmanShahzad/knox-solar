@@ -47,6 +47,7 @@
   <section class="tab" id="tab-days" hidden>
     <div class="col">
       <div class="week" id="week" role="group" aria-label="Choose a day"></div>
+      <section id="review-block"><h2>How the week went</h2><div id="review"></div></section>
       <label class="pick">Another day<input type="date" id="day-pick" min="2015-01-01"></label>
       <h2 id="day-title"></h2>
       <p class="facts" id="day-facts"></p>
@@ -57,6 +58,7 @@
     </div>
     <div class="col">
       <section><h2>When WAPDA ran</h2><ol class="timetable" id="day-wapda"></ol></section>
+      <section id="outage-block"><h2>Load-shedding</h2><ol class="timetable" id="day-outages"></ol></section>
       <section><h2>What used the most</h2><ol class="loads" id="day-loads"></ol></section>
     </div>
   </section>

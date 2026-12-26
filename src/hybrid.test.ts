@@ -150,3 +150,47 @@ test('the scheduled check watches the inverter by itself', async () => {
   assert.deepEqual(changed.map((e) => e.text), ['Battery bulk voltage went from 54.0 to 56.4. If nobody in the house did this, ask your installer.']);
   assert.equal((await again.process({ ...quiet, watch: { ...quiet.watch, setup: { 'Battery bulk voltage': '56.4' } } }, now + 1800)).filter((e) => e.key === 'setup').length, 0);
 });
+
+test('load-shedding: logged, announced, warned about and summed up', async () => {
+  const { evaluateAlerts } = await import('./alerts.js'), { analyzeDay } = await import('./planner.js');
+  // WAPDA is there until 7 pm, off until 8:30 pm, then back.
+  const at = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+  const rows = (until: number) => Array.from({ length: (until - 18 * 60) / 5 + 1 }, (_, k) => { const m = 18 * 60 + k * 5, off = m >= 19 * 60 && m < 20 * 60 + 30; return row(at(m), off ? 0 : 236, 0, 0, off ? 49 - (m - 19 * 60) / 60 : 50.5, off ? Math.round(80 - (m - 19 * 60) / 5) : 80, off ? 12 : 3, 0, off ? 560 : 140); });
+  const plan = (until: number, s = settings({ batteryKwh: 5 })) => { const today = history(...rows(until)); return composePlan({ settings: s, now: n(`2026-12-25 ${at(until + 2)}:00`), today, yesterday: [], dayBefore: [], live: today.at(-1)!, forecast: null, location: null, weatherError: null }); };
+  const fired = (p: ReturnType<typeof plan>, now: string) => evaluateAlerts(p, n(now)).filter((c) => c.key.startsWith('outage'));
+
+  const during = plan(19 * 60 + 20);
+  assert.deepEqual(during.today.outages, [{ start: '19:00', end: '19:25', minutes: 25, battStart: 80, battEnd: 76, kwh: 0.23, ongoing: true }]);
+  assert.deepEqual(fired(during, '2026-12-25 19:22:00').map((c) => [c.key, c.level]), [['outage:2026-12-25 19:00', 'warn']]);
+  assert.match(fired(during, '2026-12-25 19:22:00')[0].text, /went off at 19:00\. The battery has 76%\. That is about 6 hours at the current use/);
+
+  const small = fired(plan(20 * 60 + 20, settings({ batteryKwh: 1 })), '2026-12-25 20:22:00');
+  assert.deepEqual(small.map((c) => c.level), ['warn', 'critical'], 'a small battery is warned about before it runs out');
+  assert.match(small[1].text, /minutes at the current use\. Switch off what you can/);
+
+  const after = plan(20 * 60 + 40);
+  assert.deepEqual(after.today.outages!.map((c) => [c.start, c.end, c.minutes, c.ongoing]), [['19:00', '20:30', 90, false]]);
+  const back = fired(after, '2026-12-25 20:42:00');
+  assert.deepEqual(back.map((c) => c.title), ['WAPDA is back']);
+  assert.match(back[0].text, /lasted 1\.5 hours, from 19:00 to 20:30\. The battery went from 80% to 63%/);
+  assert.equal(fired(plan(21 * 60 + 40), '2026-12-25 21:42:00').length, 0, 'old news is not announced');
+  assert.equal(after.days.at(-1)!.outages!.length, 1);
+  assert.equal(analyzeDay([{ ts: 0, pvW: 0, loadW: 100, battPct: 50, loadPct: null, gridV: null, onBattery: true }], settings(), 'x').outages, null, 'unknown on models that do not report it');
+});
+
+test('the weekly review says what goes well and what needs attention', async () => {
+  const { buildReview } = await import('./review.js'), { analyzeDay } = await import('./planner.js'), { detectLoads } = await import('./appliances.js');
+  const now = () => n('2026-12-17 15:20:00'), inv = new InverterClient(new MockTransport(now), undefined, now), s = settings({ tariffPerKwh: 45 });
+  const dates = ['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17'];
+  const days = await Promise.all(dates.map(async (d) => { const h = await inv.history(d); return { report: analyzeDay(h, s, d), loads: detectLoads(h) }; }));
+  const r = buildReview(days, s, [{ text: 'Battery low', at: '2026-12-15 21:40:12' }], now());
+  assert.ok(r.some((x) => x.good) && r.some((x) => !x.good), 'a mixed week has both');
+  assert.ok(r.every((x) => x.title.length > 8 && x.body.length > 8 && !/NaN|undefined|Infinity/.test(x.title + x.body)));
+  assert.match(r[0].title, /(carried \d+% of the house|WAPDA supplied \d+%)/);
+  assert.ok(r.some((x) => /logged a fault/.test(x.title)) && r.some((x) => /^Best day: \w+day$/.test(x.title)) && r.some((x) => /load-shedding/i.test(x.title)));
+  assert.ok(buildReview(days, s, [], now()).some((x) => x.title === 'No faults this week'));
+  assert.deepEqual(buildReview([], s, null, now()), []);
+  // A perfect day reads as good news only.
+  const sunny = history(...Array.from({ length: 150 }, (_, k) => { const m = 8 * 60 + k * 4; return row(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 236, 2000, 0, 51, 95, 0, 30, 300); }));
+  assert.ok(buildReview([{ report: analyzeDay(sunny, s, '2026-12-25'), loads: [] }], s, [], n('2026-12-25 20:00:00')).every((x) => x.good));
+});
