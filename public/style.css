@@ -1,4 +1,4 @@
-/* Knox Solar. The battery is a tank: sun fills it, the house drains it, WAPDA is what you pay when it runs dry. */
+/* Knox Solar. Sun fills the battery, the house drains it, WAPDA is what you pay when it runs dry. */
 @font-face{font-family:"Anek Latin";src:url("anek-latin.woff2") format("woff2");font-weight:100 800;font-stretch:75% 125%;font-display:swap}
 :root{
   --cobalt:#1B3A8C; --cobalt-deep:#122864; --glaze:#F1F6F7; --ink:#14234D; --ink-2:#51608A;
@@ -40,27 +40,38 @@ h1{font-size:clamp(2.7rem,12.4vw,5rem);font-weight:760;font-stretch:75%;line-hei
 .lede{font-size:1.1rem;line-height:1.35;padding:12px 0 18px;max-width:42ch}
 body:not([data-tab=now]) h1{font-size:clamp(2.2rem,9.6vw,3.6rem);max-width:17ch}
 .onhero{background:#fff;color:var(--cobalt-deep);font-weight:650;min-height:46px;padding:0 18px;border-radius:8px;margin-bottom:22px}
-.hero .tank,.hero .legend{--sun-text:#FFD477;--grid:rgb(255 255 255/.16);--axis:#fff;--tank:var(--turquoise);--reserve:#358F8E;--cursor:#fff;--dry-a:#C24A28;--dry-b:#97341A}
-body[data-state=wapda] .hero .tank,body[data-state=wapda] .hero .legend{--tank:#F3D9CF;--tank-text:#5E1B0B;--reserve:#D9A593;--dry-a:#86290F;--dry-b:#9C3417}
-.hero .readout{padding-bottom:16px}
-
-/* Tank chart */
-.tank{position:relative;--sun-text:var(--ink)}
-.tank svg{display:block;width:100%}
-.tank text{font-size:13px;fill:var(--axis);font-weight:500}
-.tank .pct{font-size:24px;font-weight:750;font-stretch:80%;fill:var(--tank-text)}
-.tank .pct.above{fill:var(--axis)}
-.tank .sunlabel{fill:var(--sun-text);font-weight:600}
-.tank .pct .word{font-size:14px;font-weight:600;font-stretch:100%}
-.tank .edge{font-size:12px;opacity:.8}
-.tank .reslabel{font-size:12.5px;fill:#fff;font-weight:600}
-.tank .cursor{stroke:var(--cursor);stroke-width:2}
-.tank input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize;-webkit-appearance:none;appearance:none;touch-action:pan-y}
-.tank input::-webkit-slider-thumb{-webkit-appearance:none;width:var(--bw);height:200px}
-.tank input::-moz-range-thumb{width:var(--bw);height:200px;border:0}
-.tank:has(input:focus-visible){outline:3px solid var(--marigold);outline-offset:-3px}
-.tank.fill .water{transform-origin:0 var(--floor);animation:fill .9s cubic-bezier(.2,.7,.2,1) both}
-@keyframes fill{from{transform:scaleY(0)}}
+/* Time line chart: three rows on one clock */
+.chart{position:relative;--use:var(--ink);--w-a:#AF3A1C;--w-b:#C9573A}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart text{font-size:12.5px;fill:var(--ink-2);font-weight:500}
+.chart .cap{font-size:14px;font-weight:650;fill:var(--ink)}
+.chart .base{stroke:var(--rule);stroke-width:1.5;fill:none}
+.chart .day{stroke:var(--ink-2);stroke-width:1;stroke-dasharray:3 4;opacity:.7;fill:none}
+.chart .dayname{font-weight:650;fill:var(--ink-2)}
+.chart .sun{fill:var(--marigold)}
+.chart .use{fill:none;stroke:var(--use);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.chart .tag{font-size:13px;font-weight:700;paint-order:stroke;stroke:var(--page);stroke-width:4px;stroke-linejoin:round}
+.chart .t-sun{fill:#8A5A00}.chart .t-use{fill:var(--ink)}.chart .t-batt{fill:var(--ink)}
+.chart .level{fill:#45B3AB;opacity:.85}
+.chart .levelline{fill:none;stroke:#2F8F89;stroke-width:2.5;stroke-linecap:round}
+.chart .dot{fill:var(--page);stroke:#2F8F89;stroke-width:2.5}
+.chart .reserve{stroke:var(--ink);stroke-width:1.5;stroke-dasharray:5 4;fill:none;opacity:.75}
+.chart .scale{font-size:12px;paint-order:stroke;stroke:var(--page);stroke-width:3px}
+.chart .empty{fill:none;stroke:var(--rule);stroke-width:1.5;stroke-dasharray:4 4}
+.chart .r-sun{fill:var(--marigold)}.chart .r-batt{fill:#45B3AB}
+.chart .w-a{fill:var(--w-a)}.chart .w-b{fill:var(--w-b)}
+.chart .cut{stroke:var(--page);stroke-width:2.5}
+.chart .word{font-size:13.5px;font-weight:700}
+.chart .on-sun,.chart .on-batt{fill:#0E2A5E;stroke:#0E2A5E}.chart .on-sun text,.chart .on-batt text{fill:#0E2A5E;stroke:none}
+.chart .on-batt g{stroke:none}
+.chart .on-wapda g{fill:none;stroke:#fff}.chart .on-wapda text{fill:#fff;paint-order:stroke;stroke:#8E2E14;stroke-width:3px}
+.chart .clock.strong{font-weight:700;fill:var(--ink)}
+.chart .cursor{stroke:var(--ink);stroke-width:2}
+.chart input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize;-webkit-appearance:none;appearance:none;touch-action:pan-y;border:0;padding:0;min-height:0}
+.chart input::-webkit-slider-thumb{-webkit-appearance:none;width:var(--bw);height:200px}
+.chart input::-moz-range-thumb{width:var(--bw);height:200px;border:0}
+.chart:has(input:focus-visible){outline:3px solid var(--marigold);outline-offset:3px}
+@media (prefers-color-scheme:dark){.chart .t-sun{fill:#FFD477}.chart .levelline,.chart .dot{stroke:#7FD6CF}}
 .readout{font-size:.95rem;min-height:1.4em;padding-top:8px}
 
 /* Tabs: a sun comes up over the section you are in. */
@@ -152,7 +163,7 @@ select{font:inherit;color:inherit;width:100%;min-height:48px;padding:0 10px;back
 .week [aria-pressed=true] .day{background:var(--ink);border-color:var(--ink);color:var(--page);font-weight:650;border-radius:0 0 6px 6px}
 .facts{color:var(--ink-2);margin:0 0 .9rem;max-width:52ch}
 .facts b{color:var(--ink);font-weight:650}
-#day-chart{margin-inline:-20px}
+#day-chart{margin-inline:0}
 #day-readout{margin-bottom:30px;color:var(--ink-2)}
 .loads li{display:grid;grid-template-columns:1fr auto;gap:0 14px}
 .loads .kwh{font-weight:650;font-size:1.1rem}
@@ -240,16 +251,6 @@ body[data-loading] #lede{padding:0;margin:12px 0 18px}
 #advanced{display:grid;gap:16px;padding-bottom:10px}
 #advanced-block{margin-top:-14px}
 
-/* Chart heading and key */
-.charthead{font-weight:650;font-size:1rem;padding-bottom:2px}
-.hero .charthead{opacity:.92}
-#day-head{margin-top:4px}
-.legend{list-style:none;display:flex;flex-wrap:wrap;gap:4px 16px;font-size:.9rem;padding-top:8px;--dry-a:var(--brick);--dry-b:#C9573A}
-.legend .wide{flex-basis:100%}
-.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;margin:0 4px 0 2px;vertical-align:0}
-.legend .wide i{margin-left:8px}
-.legend .l-sun{background:var(--sun)}.legend .l-batt{background:var(--tank)}
-.legend .l-wapda{background:repeating-linear-gradient(135deg,var(--dry-a) 0 3px,var(--dry-b) 3px 6px);outline:1px solid rgb(255 255 255/.35)}
-#day-legend{color:var(--ink-2);margin-inline:0;padding:8px 0 0}
-#day-chart+.legend{margin-top:0}
-.legend span{white-space:nowrap}
+.charthead{font-size:1.15rem;font-weight:650;margin:6px 0 10px}
+#forecast-block h2{margin-bottom:.9rem}
+.readout{color:var(--ink-2)}

@@ -1,4 +1,6 @@
-// The tank chart: expected or recorded sun above, battery level below, hatching where WAPDA carries the house.
+// One time line, three rows: sun against what the house uses, the battery level, and a ribbon naming what runs the house.
+import { BATT, SUN, TOWER } from './flow.js';
+
 export function clock(h, m = 0) {
   if (!m && h % 24 === 0) return 'midnight';
   if (!m && h === 12) return 'noon';
@@ -20,88 +22,117 @@ function curve(pts) {
 
 const drawn = new Map();
 let uid = 0;
+const NAMES = { sun: 'Sun', batt: 'Battery', wapda: 'WAPDA' };
+const ICONS = { sun: SUN, batt: BATT, wapda: TOWER };
+const kw = (w) => (w >= 1000 ? `${(w / 1000).toFixed(1)} kW` : `${Math.round(w / 10) * 10} W`);
 
 /**
- * hours: [{ hour, pvW, battPct|null (level at the end of the hour), wapda: 0..1, src: 'sun'|'batt'|null (what runs the house when WAPDA does not), midnight: label|undefined }]
- * opts: { startPct, floorPct, onHour(i), describe(i), fill }
+ * hours: [{ hour, pvW, loadW, battPct|null (level at the end of the hour), wapda: 0..1, none: no readings, midnight: day name }]
+ * opts: { startPct, floorPct, now: the first hour is the present, onHour(i), describe(i) }
  */
-export function tank(el, hours, opts = {}) {
+export function timeline(el, hours, opts = {}) {
   drawn.set(el, [hours, opts]);
-  const W = Math.round(el.clientWidth);
-  if (!W || !hours.length) return;
-  // Top to bottom: the sun, the battery as a tank, a strip saying what runs the house, the clock.
-  const H = W > 800 ? 362 : 310, axis = 26, strip = 14, sunTop = 24, sunBase = Math.round((H - 26) * 0.33), top = sunBase + 30, floor = H - axis - strip - 10; // the gap above the tank holds the % label
-  const bw = W / hours.length, id = `h${++uid}`;
-  const x = (i) => +(i * bw).toFixed(1), y = (p) => +(floor - (floor - top) * (p / 100)).toFixed(1);
-  const peak = Math.max(1000, ...hours.map((h) => h.pvW));
-  const ys = (w) => +(sunBase - (sunBase - sunTop) * (w / peak)).toFixed(1);
-  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-hidden="true"><defs><pattern id="${id}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" style="fill:var(--dry-a)"/><rect width="4" height="9" style="fill:var(--dry-b)"/></pattern></defs>`;
+  const W = Math.round(el.clientWidth), n = hours.length;
+  if (!W || !n) return;
+  const id = `c${++uid}`, bw = W / n, x = (i) => +(i * bw).toFixed(1);
+  // Rows, top to bottom.
+  const a0 = 40, a1 = a0 + 76, b0 = a1 + 50, b1 = b0 + 84, r0 = b1 + 36, rh = 36, H = r0 + rh + 26;
+  const src = hours.map((h) => (h.none ? null : h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt'));
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-hidden="true"><defs>
+    <pattern id="${id}h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" class="w-a"/><rect width="3.5" height="8" class="w-b"/></pattern>
+    <clipPath id="${id}r"><rect x="0" y="${r0}" width="${W}" height="${rh}" rx="9"/></clipPath></defs>`;
 
-  // Sun: one smooth shape per day, its peak labelled directly.
-  let run = [];
-  const flush = () => {
-    if (run.length > 1) {
-      const last = run[run.length - 1], left = x(run[0]), cut = run[0] === 0; // already daylight at the left edge
-      const pts = [[left, cut ? ys(hours[0].pvW) : sunBase], ...run.map((i) => [x(i + 0.5), ys(hours[i].pvW)]), [x(last + 1), last === hours.length - 1 ? ys(hours[last].pvW) : sunBase]];
-      s += `<path d="M${pts[0]}${curve(pts)}V${sunBase}H${left}Z" style="fill:var(--sun)"/>`;
-      const best = run.reduce((a, i) => (hours[i].pvW > hours[a].pvW ? i : a));
-      const lx = Math.min(W - 30, Math.max(30, x(best + 0.5)));
-      if (hours[best].pvW > 200) s += `<text class="sunlabel" x="${Math.min(W - 52, Math.max(52, lx))}" y="${ys(hours[best].pvW) - 6}" text-anchor="middle">Sun ${watts(hours[best].pvW)}</text>`;
-    }
-    run = [];
-  };
-  hours.forEach((h, i) => { if (h.pvW > 15) run.push(i); else flush(); });
-  flush();
+  // Days begin at a dashed line that runs through every row.
+  hours.forEach((h, i) => { if (i && h.hour === 0) s += `<path class="day" d="M${x(i)},${a0 - 8}V${r0 + rh + 8}"/>`; });
 
-  // Tank walls. The line at the top is a full battery.
-  s += `<path d="M0,${top}H${W}" style="stroke:var(--grid)" stroke-width="1.5"/>`;
-  if (hours.some((h) => h.battPct != null)) s += `<text class="edge" x="${W - 8}" y="${top - 6}" text-anchor="end">full</text>`;
+  // Stretches of hours that have readings.
+  const spans = [];
+  hours.forEach((h, i) => { if (h.none) return; const last = spans[spans.length - 1]; if (last && last[1] === i - 1) last[1] = i; else spans.push([i, i]); });
 
-  // Water: battery level, broken where there are no readings.
-  s += '<g class="water">';
-  let prev = opts.startPct ?? null, first = null, seg = [];
+  // Row 1: the sun as a hill, what the house uses as a line over it. Where the hill is above the line, power is spare.
+  const peak = Math.max(800, ...hours.map((h) => Math.max(h.pvW ?? 0, h.loadW ?? 0))) * 1.12;
+  const ya = (w) => +(a1 - (a1 - a0) * (w / peak)).toFixed(1);
+  s += `<text class="cap" x="0" y="${a0 - 16}">Sun and what the house uses</text><path class="base" d="M0,${a1}H${W}"/>`;
+  for (const [i0, i1] of spans) {
+    const mid = (f) => [[x(i0), f(hours[i0])], ...Array.from({ length: i1 - i0 + 1 }, (_, k) => [x(i0 + k + 0.5), f(hours[i0 + k])]), [x(i1 + 1), f(hours[i1])]];
+    const sun = mid((h) => ya(h.pvW)), use = mid((h) => ya(h.loadW));
+    s += `<path class="sun" d="M${sun[0]}${curve(sun)}V${a1}H${sun[0][0]}Z"/><path class="use" d="M${use[0]}${curve(use)}"/>`;
+  }
+  const live = hours.map((h, i) => (h.none ? -1 : i)).filter((i) => i >= 0);
+  if (live.length) {
+    const best = live.reduce((a, i) => (hours[i].pvW > hours[a].pvW ? i : a)), top = live.reduce((a, i) => (hours[i].loadW > hours[a].loadW ? i : a));
+    const clampX = (v, half) => Math.min(W - half, Math.max(half, v));
+    const sx = clampX(x(best + 0.5), 44);
+    if (hours[best].pvW > 150) s += `<text class="tag t-sun" x="${sx}" y="${Math.max(a0 - 2, ya(hours[best].pvW) - 7)}" text-anchor="middle">Sun ${kw(hours[best].pvW)}</text>`;
+    // The house label goes at its highest point, or at the start when that would sit on the sun's label.
+    let hi = top, hx = clampX(x(hi + 0.5), 50);
+    if (hours[best].pvW > 150 && Math.abs(hx - sx) < 104) { hi = live[0]; hx = clampX(x(hi + 0.5), 50); if (Math.abs(hx - sx) < 104) { hi = live[live.length - 1]; hx = clampX(x(hi + 0.5), 50); } }
+    s += `<text class="tag t-use" x="${hx}" y="${Math.max(a0 - 2, ya(hours[hi].loadW) - 8)}" text-anchor="middle">House ${kw(hours[hi].loadW)}</text>`;
+  }
+
+  // Row 2: the battery, with the level the inverter keeps back.
+  const yb = (p) => +(b1 - (b1 - b0) * (Math.max(0, Math.min(100, p)) / 100)).toFixed(1);
+  s += `<text class="cap" x="0" y="${b0 - 26}">Battery</text><path class="base" d="M0,${b0}H${W}"/>`;
+  let prev = opts.startPct ?? null, seg = [], first = null, lastPt = null;
+  const marks = [];
   const pour = () => {
-    if (seg.length > 1) {
-      const pts = seg.map(([px, p]) => [px, y(p)]);
-      s += `<path d="M${pts[0]}${curve(pts)}V${floor}H${pts[0][0]}Z" style="fill:var(--tank)"/>`;
-      if (opts.floorPct > 0) s += `<rect x="${seg[0][0]}" y="${y(opts.floorPct)}" width="${seg[seg.length - 1][0] - seg[0][0]}" height="${floor - y(opts.floorPct)}" style="fill:var(--reserve)"/>`;
-    }
+    if (seg.length > 1) { const p = seg.map(([px, v]) => [px, yb(v)]); s += `<path class="level" d="M${p[0]}${curve(p)}V${b1}H${p[0][0]}Z"/><path class="levelline" d="M${p[0]}${curve(p)}"/>`; }
     seg = [];
   };
   hours.forEach((h, i) => {
-    if (h.battPct == null) { pour(); prev = null; return; }
+    if (h.none || h.battPct == null) { pour(); prev = null; return; }
     if (!seg.length) { seg.push([x(i), prev ?? h.battPct]); first ??= [x(i), prev ?? h.battPct]; }
-    seg.push([x(i + 1), h.battPct]); prev = h.battPct;
+    seg.push([x(i + 1), h.battPct]); prev = h.battPct; lastPt = [x(i + 1), h.battPct]; marks.push([x(i + 1), h.battPct]);
   });
   pour();
-  s += '</g>';
+  s += `<path class="base" d="M0,${b1}H${W}"/>`;
+  if (opts.floorPct > 0 && first) s += `<path class="reserve" d="M0,${yb(opts.floorPct)}H${W}"/><text class="scale" x="${W}" y="${yb(opts.floorPct) + 14}" text-anchor="end">reserve ${Math.round(opts.floorPct)}%</text>`;
   if (first) {
-    // Keep the label wholly under water, or wholly above it.
-    const from = Math.round(first[0] / bw), near = hours.slice(from, from + Math.ceil(130 / bw)).map((h) => h.battPct ?? 0);
-    const low = Math.min(first[1], ...near), high = Math.max(first[1], ...near);
-    const under = y(low) + 30 < y(opts.floorPct ?? 0) - 2;
-    s += `<text class="pct${under ? '' : ' above'}" x="${first[0] + 14}" y="${under ? y(low) + 30 : y(high) - 9}"><tspan class="word">Battery </tspan>${Math.round(first[1])}%</text>`;
-    const last = hours[hours.length - 1];
-    if (opts.floorPct >= 10 && last.battPct != null && floor - y(opts.floorPct) >= 22) s += `<text class="reslabel" x="${W - 8}" y="${y(opts.floorPct) + 17}" text-anchor="end">kept in reserve, below ${Math.round(opts.floorPct)}%</text>`;
+    // Name the start, the lowest and the highest point, as long as they do not sit on each other.
+    const lo = marks.reduce((a, m) => (m[1] < a[1] ? m : a), first), hi = marks.reduce((a, m) => (m[1] > a[1] ? m : a), first), placed = [];
+    const put = (pt, text) => {
+      const half = text.length * 3.6 + 4, px = Math.min(W - half, Math.max(half, pt[0]));
+      if (placed.some((q) => Math.abs(q - px) < 58)) return;
+      placed.push(px);
+      s += `<circle class="dot" cx="${Math.min(W - 4, Math.max(4, pt[0]))}" cy="${yb(pt[1])}" r="4"/><text class="tag t-batt" x="${px}" y="${yb(pt[1]) - 9}" text-anchor="middle">${text}</text>`;
+    };
+    put(first, `${opts.now ? 'Now ' : ''}${Math.round(first[1])}%`);
+    if (first[1] - lo[1] >= 6) put(lo, `${Math.round(lo[1])}%`);
+    if (hi[1] - Math.min(first[1], lo[1]) >= 6 && hi[1] - first[1] >= 4) put(hi, `${Math.round(hi[1])}%`);
+    if (lastPt && Math.abs(lastPt[1] - lo[1]) >= 6 && Math.abs(lastPt[1] - hi[1]) >= 6) put(lastPt, `${Math.round(lastPt[1])}%`);
   }
 
-  // What runs the house, hour by hour.
-  const sy = floor + 6;
-  hours.forEach((h, i) => {
-    if (h.src) s += `<rect x="${x(i)}" y="${sy}" width="${(bw + 0.4).toFixed(1)}" height="${strip}" style="fill:var(--${h.src === 'sun' ? 'sun' : 'tank'})"/>`;
-    if (h.wapda > 0.15) s += `<rect x="${x(i)}" y="${sy}" width="${(Math.min(1, h.wapda) * bw + 0.4).toFixed(1)}" height="${strip}" fill="url(#${id})"/>`;
-  });
+  // Row 3: what runs the house, as one ribbon with the answer written in it.
+  s += `<text class="cap" x="0" y="${r0 - 10}">What runs the house</text><rect class="empty" x="0.75" y="${r0 + 0.75}" width="${W - 1.5}" height="${rh - 1.5}" rx="9"/><g clip-path="url(#${id}r)">`;
+  const runs = [];
+  src.forEach((k, i) => { const last = runs[runs.length - 1]; if (last && last.k === k) last.b = i; else runs.push({ k, a: i, b: i }); });
+  for (const r of runs) {
+    if (!r.k) continue;
+    const rx = x(r.a), rw = (r.b - r.a + 1) * bw;
+    s += `<rect class="r-${r.k}" x="${rx}" y="${r0}" width="${(rw + 0.5).toFixed(1)}" height="${rh}"${r.k === 'wapda' ? ` fill="url(#${id}h)"` : ''}/>`;
+    if (r.a) s += `<path class="cut" d="M${rx},${r0}v${rh}"/>`;
+    const word = rw >= NAMES[r.k].length * 8.2 + 44, cx = rx + rw / 2;
+    if (rw >= 24) s += `<g class="on-${r.k}"><g transform="translate(${(word ? cx - NAMES[r.k].length * 4.1 - 4 : cx).toFixed(1)} ${r0 + rh / 2}) scale(.36)">${ICONS[r.k]}</g>${word ? `<text class="word" x="${(cx + 9).toFixed(1)}" y="${r0 + rh / 2 + 5}" text-anchor="middle">${NAMES[r.k]}</text>` : ''}</g>`;
+  }
+  s += '</g>';
 
-  hours.forEach((h, i) => {
-    if (h.hour % 6 || x(i) < 18 || x(i) > W - 22) return;
-    s += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle"${h.hour === 0 ? ' font-weight="700"' : ''}>${h.hour === 0 && h.midnight ? h.midnight : clock(h.hour)}</text>`;
-  });
-  s += `<line class="cursor" y1="${sunTop - 6}" y2="${sy + strip}" visibility="hidden"/></svg>`;
+  // Clock: the moments the source changes matter most; the rest is filled in every six hours.
+  const taken = [], free = (px, half) => px - half >= -2 && px + half <= W + 2 && taken.every(([q, h]) => Math.abs(q - px) >= h + half + 6);
+  const tick = (i, text, bold) => {
+    const half = text.length * 3.5, px = Math.min(W - half, Math.max(half, x(i)));
+    if (!free(px, half)) return;
+    taken.push([px, half]);
+    s += `<text class="clock${bold ? ' strong' : ''}" x="${px}" y="${H - 7}" text-anchor="middle">${text}</text>`;
+  };
+  if (opts.now) tick(0, 'now', true);
+  runs.forEach((r) => { if (r.a && r.k) tick(r.a, clock(hours[r.a].hour), true); });
+  hours.forEach((h, i) => { if (i && h.hour === 0 && h.midnight) tick(i, h.midnight, false); });
+  hours.forEach((h, i) => { if (i && h.hour % 6 === 0) tick(i, clock(h.hour), false); });
+
+  s += `<line class="cursor" y1="${a0 - 8}" y2="${r0 + rh}" visibility="hidden"/></svg>`;
   const keep = el.querySelector('input')?.value;
-  el.innerHTML = `${s}<input type="range" min="0" max="${hours.length - 1}" step="1" value="0" aria-label="Choose an hour">`;
+  el.innerHTML = `${s}<input type="range" min="0" max="${n - 1}" step="1" value="0" aria-label="Choose an hour">`;
   el.style.setProperty('--bw', `${bw}px`);
-  el.style.setProperty('--floor', `${floor}px`);
-  el.classList.toggle('fill', !!opts.fill);
 
   const input = el.querySelector('input'), cursor = el.querySelector('.cursor');
   const pick = () => {
@@ -114,8 +145,8 @@ export function tank(el, hours, opts = {}) {
   input.addEventListener('input', pick);
   input.addEventListener('pointerup', pick); // tapping the hour already chosen
   input.setAttribute('aria-valuetext', opts.describe?.(0) ?? '');
-  if (keep !== undefined && el.dataset.picked && +keep < hours.length) { input.value = keep; pick(); }
+  if (keep !== undefined && el.dataset.picked && +keep < n) { input.value = keep; pick(); }
 }
 
 let timer;
-addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => drawn.forEach(([h, o], el) => tank(el, h, { ...o, fill: false })), 120); });
+addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => drawn.forEach(([h, o], el) => timeline(el, h, o)), 120); });

@@ -7,11 +7,13 @@ const PIPES = [
   ['wapdaToBattery', 'M50 208V170Q50 156 64 156H148', 'wapda'],
   ['wapdaToHouse', 'M86 242H292Q314 242 314 220V196', 'wapda'],
 ];
-const SUN = '<circle r="13"/><path d="M0-19V-25M0 19V25M19 0H25M-19 0H-25M13.5-13.5l4.2-4.2M-13.5 13.5l-4.2 4.2M13.5 13.5l4.2 4.2M-13.5-13.5l-4.2-4.2" fill="none" stroke-width="4" stroke-linecap="round"/>';
-const TOWER = '<path d="M-13 25L-5-14H5L13 25M-9.5 8L10.5 17M9.5 8L-10.5 17M-7-3L8.5 7M7-3L-8.5 7M-19-6H19M-14-15H14M-5-14L0-24L5-14" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
+export const SUN = '<circle r="13"/><path d="M0-19V-25M0 19V25M19 0H25M-19 0H-25M13.5-13.5l4.2-4.2M-13.5 13.5l-4.2 4.2M13.5 13.5l4.2 4.2M-13.5-13.5l-4.2-4.2" fill="none" stroke-width="4" stroke-linecap="round"/>';
+export const TOWER = '<path d="M-13 25L-5-14H5L13 25M-9.5 8L10.5 17M9.5 8L-10.5 17M-7-3L8.5 7M7-3L-8.5 7M-19-6H19M-14-15H14M-5-14L0-24L5-14" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
+
+export const BATT = '<rect x="-7" y="-25" width="14" height="6" rx="2"/><rect x="-16" y="-20" width="32" height="44" rx="6"/>';
 
 /** Small stand-alone pictures for lists. */
-export const icon = (k) => `<svg class="ico ico-${k}" viewBox="-28 -28 56 56" width="30" height="30" aria-hidden="true">${k === 'sun' ? SUN : k === 'wapda' ? TOWER : '<rect x="-7" y="-25" width="14" height="6" rx="2"/><rect x="-16" y="-20" width="32" height="44" rx="6"/>'}</svg>`;
+export const icon = (k) => `<svg class="ico ico-${k}" viewBox="-28 -28 56 56" width="30" height="30" aria-hidden="true">${k === 'sun' ? SUN : k === 'wapda' ? TOWER : BATT}</svg>`;
 
 export function flowPicture(el, f, { battPct, format, live, label, idle = live ? 'not used' : 'none' }) {
   const min = live ? 15 : 0.05, max = Math.max(...PIPES.map(([k]) => f[k]), min);

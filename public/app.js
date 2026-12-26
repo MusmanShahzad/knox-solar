@@ -1,5 +1,5 @@
 // Knox Solar. The same page runs in a browser and inside the Android app. All outside text goes through esc().
-import { clock, tank, watts } from './chart.js';
+import { clock, timeline, watts } from './chart.js';
 import { flowPicture, flowWords, icon } from './flow.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,7 +24,7 @@ let BASE = isApp ? (store.get('server') || HOME) : '';
 let session = store.get('session') || '';
 for (const old of ['dashboardKey', 'serverUrl', 'lastPlan', 'plan2']) store.set(old, null); // from earlier versions
 let plan = null, health = {}, alerts = [], push = { server: null, phone: null, error: '' };
-let tab = 'now', dayIndex = null, trouble = null, loading = false, started = false, chat = [], filled = false;
+let tab = 'now', dayIndex = null, trouble = null, loading = false, started = false, chat = [];
 let inv = null, invError = '', otherDay = null, devices = null, devError = '', alertsLoaded = false;
 
 // Grey shapes where the content will be, while the inverter is being asked.
@@ -34,11 +34,11 @@ const FILLED = ['use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', '
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
-  $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = $('day-legend').hidden = true;
+  $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = true;
   $('day-wapda').innerHTML = skRows(2); $('day-loads').innerHTML = skRows(2);
 }
 function skeletons() {
-  $('use-block').hidden = $('sun-block').hidden = false;
+  $('use-block').hidden = $('sun-block').hidden = false; $('forecast-block').hidden = true;
   $('use-title').innerHTML = sk('62%', 26); $('use').innerHTML = sk('100%', 264); $('use-words').innerHTML = sk('72%'); $('use-details').innerHTML = '';
   $('todo').innerHTML = skRows(2); $('sun').innerHTML = sk('100%', 38) + sk('100%', 38) + sk('100%', 38);
   $('week').innerHTML = [70, 110, 85, 140, 60, 120, 95].map((h) => sk('auto', h)).join('');
@@ -98,8 +98,6 @@ function header() {
   const l = plan?.latest;
   $('plant').textContent = plan?.plantName || 'Knox Solar';
   $('age').textContent = !l ? 'Refresh' : l.ageMin <= 1 ? 'Just now' : l.ageMin < 90 ? `${l.ageMin} min ago` : `${Math.round(l.ageMin / 60)} h ago`;
-  const show = tab === 'now' && !!plan?.forecast.hours.length;
-  $('forecast').hidden = $('forecast-readout').hidden = $('forecast-head').hidden = $('forecast-key').hidden = !show;
 }
 
 // Now
@@ -109,11 +107,11 @@ function renderNow() {
     const h = hrs[i], d = dayName(h.time);
     return `${d === 'Today' ? '' : `${d} `}${clock(h.hour)}: battery ${Math.round(h.socPct)}%, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.gridW >= 50 ? `, WAPDA ${watts(h.gridW)}` : ''}`;
   };
+  $('forecast-block').hidden = !hrs.length;
   if (tab === 'now' && hrs.length) {
-    tank($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, src: h.pvW >= h.loadW ? 'sun' : 'batt', midnight: dateFmt(h.time, { weekday: 'short' }) })), {
-      startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, describe: say, fill: !filled, onHour: (i) => { $('forecast-readout').textContent = nb(say(i)); },
+    timeline($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'long' }) })), {
+      startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: say, onHour: (i) => { $('forecast-readout').textContent = nb(say(i)); },
     });
-    filled = true;
     if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Touch the chart and slide to read any hour.';
   }
 
@@ -178,10 +176,10 @@ function renderDays() {
   $('day-facts').innerHTML = has ? nb(`The house used <b>${d.loadKwh.toFixed(1)} kWh</b>. The panels made ${d.solarKwh.toFixed(1)} kWh and WAPDA supplied <b>${d.gridKwh < 0.05 ? 'nothing' : `${d.gridKwh.toFixed(1)} kWh${cost(d.gridKwh)}`}</b>.`) : 'The inverter sent no readings this day.';
   $('day-flow').hidden = !has || !d.flow;
   if (has && d.flow) flowPicture($('day-flow'), d.flow, { battPct: null, format: (v) => `${v.toFixed(1)} kWh`, live: false, label: flowWords(d.flow, false) });
-  $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = $('day-legend').hidden = !has;
+  $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = !has;
   if (has && tab === 'days') {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
-    tank($('day-chart'), d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, battPct: h.battPct, wapda: h.wapdaMin / 60, src: !h.samples ? null : h.pvW >= h.loadW ? 'sun' : 'batt' })), { floorPct: plan.settings.batteryFloorPct, describe: say, onHour: (i) => { $('day-readout').textContent = nb(say(i)); } });
+    timeline($('day-chart'), d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples })), { floorPct: plan.settings.batteryFloorPct, describe: say, onHour: (i) => { $('day-readout').textContent = nb(say(i)); } });
     if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide to read any hour.';
   }
   $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'It did not run at all.' : 'No readings.'}</li>`;
@@ -303,7 +301,7 @@ $('devices').addEventListener('click', async (e) => {
     devError = err.message; devices = null; return renderDevices();
   }
   // Everything on screen belongs to the other inverter: start again.
-  plan = null; inv = null; devices = null; otherDay = null; dayIndex = null; filled = false; store.set('plan', null);
+  plan = null; inv = null; devices = null; otherDay = null; dayIndex = null; store.set('plan', null);
   renderInverter(); feedWidget();
   await Promise.all([load(true), loadInverter(), loadDevices()]);
 });
@@ -540,7 +538,7 @@ async function forgetPhone() {
 
 // Signing in
 function signedOut(message = '') {
-  session = ''; plan = null; alerts = []; chat = []; trouble = null; filled = false; dayIndex = null; inv = null; invError = ''; otherDay = null; devices = null; devError = ''; alertsLoaded = false;
+  session = ''; plan = null; alerts = []; chat = []; trouble = null; dayIndex = null; inv = null; invError = ''; otherDay = null; devices = null; devError = ''; alertsLoaded = false;
   Object.assign(push, { server: null, phone: null, error: '', checked: false });
   for (const k of ['session', 'plan', 'lastAlertId', 'tab']) store.set(k, null);
   $('msgs').textContent = ''; $('suggest').hidden = false;
