@@ -37,7 +37,7 @@ An Android app and website for homes with a Knox hybrid inverter.
 
 You need a Knox hybrid inverter with its Wi-Fi plug online.
 
-1. **Get the app.** On your Android phone, open [Releases](../../releases) and download the `.apk` file. Open it and allow the install when Android asks. No Android phone? Use the website: **[knox-solar.vercel.app](https://knox-solar.vercel.app)**
+1. **Get the app.** On your Android phone, download **[knox-solar.apk](download/knox-solar.apk)** (tap the link, then the download button). Open the file and allow the install when Android asks. No Android phone? Use the website: **[knox-solar.vercel.app](https://knox-solar.vercel.app)**
 2. **Sign in** with your Knox username and password. New inverter without an account? Tap **Create an account** and enter the number printed on its Wi-Fi plug. Or tap **Try the demo** to look around first.
 3. **Tap the settings button** at the top right and enter your panel size, battery size and city. Forecasts start working once these are filled in.
 4. **Turn on alerts:** open **Alerts**, then **Turn on phone alerts**.
