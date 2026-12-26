@@ -104,7 +104,12 @@ export interface Sample {
   battV?: number | null;
   /** The battery voltage at which the inverter goes back from WAPDA to the battery, when it reports one. */
   returnV?: number | null;
+  /** The battery voltage at which it leaves the battery for WAPDA. */
+  leaveV?: number | null;
 }
+
+/** Inverters that, once on WAPDA, hold the battery back until it has charged up again. */
+export interface ReturnRule { returnPct: number; locked: boolean }
 
 /** Watts from WAPDA. Models that only report a mode run the whole house from it in line mode. */
 export const gridOf = (s: Sample): number => s.gridW ?? (s.onBattery ? 0 : s.loadW);
@@ -420,7 +425,8 @@ export interface SimHour {
   cloudPct: number;
 }
 
-export function simulate(now: Naive, socNow: number, fc: HourForecast[], profile: number[], calib: number, s: EnergySettings, hours: number): SimHour[] {
+export function simulate(now: Naive, socNow: number, fc: HourForecast[], profile: number[], calib: number, s: EnergySettings, hours: number, rule: ReturnRule | null = null): SimHour[] {
+  let locked = rule?.locked ?? false;
   const battWh = s.batteryKwh * 1000;
   if (!(battWh > 0)) return [];
   const floor = s.batteryFloorPct;
@@ -441,11 +447,13 @@ export function simulate(now: Naive, socNow: number, fc: HourForecast[], profile
       const roomWh = ((100 - soc) / 100) * battWh;
       const stored = Math.min(chargeWh, roomWh);
       soc += (stored / battWh) * 100;
+      if (rule && soc >= rule.returnPct) locked = false;
       spareW = (chargeWh - stored) / CHARGE_EFF / frac;
     } else {
       const needWh = -net * frac;
-      const availWh = (Math.max(0, soc - floor) / 100) * battWh;
+      const availWh = locked ? 0 : (Math.max(0, soc - floor) / 100) * battWh;
       const drawn = Math.min(needWh / DISCHARGE_EFF, availWh);
+      if (rule && drawn >= availWh && needWh / DISCHARGE_EFF > availWh) locked = true; // reached the reserve: stays on WAPDA until recharged
       soc -= (drawn / battWh) * 100;
       gridW = (needWh - drawn * DISCHARGE_EFF) / frac;
       if (gridW < 1) gridW = 0;
@@ -540,12 +548,12 @@ function forecastShortfall(sim: SimHour[], firstGrid: SimHour | null, s: EnergyS
  * Found by re-running the simulation, so solar that would be wasted anyway is not counted as saved.
  * null when there is no such stretch or no cut can avoid it (the house never goes below 80 W).
  */
-export function trimToAvoidGrid(now: Naive, soc: number, fc: HourForecast[], profile: number[], calib: number, s: EnergySettings, sim: SimHour[]): number | null {
+export function trimToAvoidGrid(now: Naive, soc: number, fc: HourForecast[], profile: number[], calib: number, s: EnergySettings, sim: SimHour[], rule: ReturnRule | null = null): number | null {
   const first = sim.findIndex((h) => h.gridW >= 50);
   if (first < 0) return null;
   let end = first;
   while (end + 1 < sim.length && sim[end + 1].gridW >= 50) end++;
-  const clean = (cut: number) => simulate(now, soc, fc, profile.map((w) => Math.max(Math.min(w, 80), w - cut)), calib, s, end + 1).every((h) => h.gridW < 50);
+  const clean = (cut: number) => simulate(now, soc, fc, profile.map((w) => Math.max(Math.min(w, 80), w - cut)), calib, s, end + 1, rule).every((h) => h.gridW < 50);
   let lo = 0, hi = Math.max(...profile);
   if (!clean(hi)) return null;
   while (hi - lo > 5) { const mid = (lo + hi) / 2; if (clean(mid)) hi = mid; else lo = mid; }

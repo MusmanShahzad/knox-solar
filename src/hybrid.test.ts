@@ -94,3 +94,22 @@ test('with nothing entered, the forecast still works from sizes the app worked o
   const q = await plans.plan();
   assert.deepEqual([q.assumed, q.settings.panelKw, q.settings.batteryKwh, q.actions.some((a) => /system size/.test(a.title))], [[], 3, 7, false]);
 });
+
+test('an inverter that waits for the battery to recharge: the forecast waits too', async () => {
+  const { simulate } = await import('./planner.js'), { voltageRule } = await import('./plan.js');
+  const s = settings({ panelKw: 4, batteryKwh: 5, batteryFloorPct: 20 }), now = n('2026-12-26 17:30:00');
+  const fc = Array.from({ length: 48 }, (_, k) => { const time = n('2026-12-26 00:00:00') + k * 3600, h = k % 24; return { time, radiationWm2: h >= 9 && h < 15 ? 700 : 0, cloudPct: 0, tempC: 15 }; });
+  const profile = new Array(24).fill(200);
+  const free = simulate(now, 90, fc, profile, 1, s, 30), held = simulate(now, 90, fc, profile, 1, s, 30, { returnPct: 97, locked: true });
+  assert.ok(free.slice(0, 10).every((h) => h.gridW === 0), 'without the rule the battery would carry the night');
+  assert.ok(held.slice(0, 10).every((h) => h.gridW >= 190 && h.socPct === 90), 'held back: WAPDA all night, level unchanged');
+  const back = held.findIndex((h, k) => k > 10 && h.gridW === 0 && h.pvW === 0);
+  assert.ok(back > 0 && held[back - 1].socPct >= 97, 'after a sunny day fills it, the battery carries the evening');
+  // The inverter's own level at each voltage turns volts into percent.
+  const v = (battV: number, battPct: number) => ({ ts: 0, pvW: 0, loadW: 100, battPct, loadPct: null, gridV: 230, onBattery: true, battV, returnV: 52, leaveV: 47 });
+  const days = [[v(47, 60), v(47.1, 61), v(46.9, 59), v(52, 100), v(52.1, 100), v(52, 100), v(50, 90)]];
+  const r = voltageRule(s, days, { ...v(50, 90), onBattery: false, gridW: 246 });
+  assert.deepEqual([r.settings.batteryFloorPct, r.rule], [60, { returnPct: 97, locked: true }]);
+  assert.deepEqual(voltageRule(s, days, { ...v(50, 90), returnV: null }).rule, null, 'models without the setting are left alone');
+  assert.equal(voltageRule(s, days, v(50, 90)).rule?.locked, false);
+});

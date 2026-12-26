@@ -1,7 +1,7 @@
 /** Stitches inverter data + weather + settings into the single "plan" the dashboard shows. */
 import {
   Assessment, DayOutlook, DayReport, EnergySettings, HourForecast, Insight, Sample, SimHour, SolarWindow,
-  analyzeDay, assess, calibrate, dailyOutlook, durationsH, freeSolarWindows, gridOf, hourlyLoadProfile, missingForPlanning,
+  ReturnRule, analyzeDay, assess, calibrate, dailyOutlook, durationsH, freeSolarWindows, gridOf, hourlyLoadProfile, missingForPlanning,
   recommendations, simulate, trimToAvoidGrid,
 } from './planner.js';
 import { Naive, dateStr, fmtFull, hourOf, nowNaive, startOfDay } from './naive.js';
@@ -99,6 +99,7 @@ export interface PlanInputs {
   unreadable?: boolean;
   /** Sizes nobody entered, worked out from the inverter: used until the person sets their own. */
   assumed?: string[];
+  rule?: ReturnRule | null;
 }
 
 /** Everything the app shows about one day of samples. */
@@ -145,8 +146,8 @@ export function composePlan(i: PlanInputs): Plan {
   let trimW: number | null = null;
   if (needsSetup.length === 0 && i.forecast) {
     calib = calibrate(days, i.forecast, s, i.now);
-    sim = simulate(i.now, latest?.battPct ?? 50, i.forecast, profile, calib, s, SIM_HOURS);
-    trimW = trimToAvoidGrid(i.now, latest?.battPct ?? 50, i.forecast, profile, calib, s, sim);
+    sim = simulate(i.now, latest?.battPct ?? 50, i.forecast, profile, calib, s, SIM_HOURS, i.rule ?? null);
+    trimW = trimToAvoidGrid(i.now, latest?.battPct ?? 50, i.forecast, profile, calib, s, sim, i.rule ?? null);
     windows = freeSolarWindows(sim);
     outlook = dailyOutlook(i.forecast.filter((f) => f.time >= startOfDay(i.now)), profile, calib, s);
     recs.push(...recommendations(sim, windows, outlook, s, calib, i.now));
@@ -227,6 +228,25 @@ export function composePlan(i: PlanInputs): Plan {
   };
 }
 
+/**
+ * Some inverters leave the battery for WAPDA at one voltage and come back only at a higher one. The forecast works in
+ * percent, so both voltages are translated with the inverter's own readings: the level it showed at those voltages.
+ */
+export function voltageRule(s: EnergySettings, days: Sample[][], latest: Sample | null): { settings: EnergySettings; rule: ReturnRule | null } {
+  const all = days.flat().filter((x) => x.battV != null && x.battPct !== null);
+  const pctAt = (v: number | null | undefined) => {
+    if (v == null) return null;
+    const near = all.filter((x) => Math.abs(x.battV! - v) <= 0.15).map((x) => x.battPct!).sort((a, b) => a - b);
+    return near.length >= 3 ? near[Math.floor(near.length / 2)] : null;
+  };
+  const last = latest ?? all[all.length - 1] ?? null, back = pctAt(last?.returnV), leave = pctAt(last?.leaveV);
+  if (!last || last.returnV == null) return { settings: s, rule: null };
+  const settings = leave !== null && leave > s.batteryFloorPct && leave <= 90 ? { ...s, batteryFloorPct: leave } : s;
+  // A battery reads the return voltage only while it is being charged, close to full.
+  const returnPct = Math.max(settings.batteryFloorPct + 10, Math.min(97, back ?? 97));
+  return { settings, rule: { returnPct, locked: !last.onBattery && last.battV != null && last.battV < last.returnV } };
+}
+
 /** Fills sizes nobody entered from what the inverter reports and from its readings. */
 export function withGuesses(s: EnergySettings, g: Suggested): { settings: EnergySettings; assumed: string[] } {
   const out = { ...s }, assumed: string[] = [];
@@ -294,7 +314,9 @@ export class PlanService {
     const plant: PlantInfo = plantR.status === 'fulfilled' ? plantR.value : { name: '', city: '', province: '', country: '', lat: null, lon: null, nominalPowerW: null };
 
     const past = (r: PromiseSettledResult<unknown>) => (r.status === 'fulfilled' ? (r.value as Sample[]) : []);
-    const { settings, assumed } = withGuesses(stored, suggest(plant, liveR.status === 'fulfilled' ? liveR.value.readings : {}, [t0.value, past(t1), past(t2), ...olderR.map(past)]));
+    const history = [t0.value, past(t1), past(t2), ...olderR.map(past)], liveNow = liveR.status === 'fulfilled' ? liveR.value.sample : null;
+    const guessed = withGuesses(stored, suggest(plant, liveR.status === 'fulfilled' ? liveR.value.readings : {}, history));
+    const { settings, rule } = voltageRule(guessed.settings, history, liveNow), assumed = guessed.assumed;
     let location: Plan['location'] = null, forecast: HourForecast[] | null = null, weatherError: string | null = null;
     if (missingForPlanning(settings).length === 0) {
       try {
@@ -306,7 +328,7 @@ export class PlanService {
     }
 
     const plan = composePlan({
-      settings, now, assumed,
+      settings, now, assumed, rule,
       today: t0.value,
       yesterday: t1.status === 'fulfilled' ? t1.value : [],
       dayBefore: t2.status === 'fulfilled' ? t2.value : [],

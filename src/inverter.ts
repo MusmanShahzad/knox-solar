@@ -80,7 +80,7 @@ function toSample(get: (plain: string) => unknown): Sample | null {
   const chargeW = volts !== null && chargeA !== null ? Math.round(volts * Math.max(0, chargeA)) : null;
   const dischargeW = volts !== null && dischargeA !== null ? Math.round(volts * Math.max(0, dischargeA)) : null;
   const gridV = num('gridvoltage', 'mainsvoltage', 'utilityvoltage', 'acinputvoltage');
-  const returnV = num('backtodischargevoltage', 'batteryredischargevoltage');
+  const returnV = num('backtodischargevoltage', 'batteryredischargevoltage'), leaveV = num('batteryrechargevoltage', 'backtogridvoltage', 'backtoutilityvoltage');
   const s: Sample = {
     ts, pvW, loadW,
     battPct: pct(num('batterycapacity', 'batterysoc', 'batterypercentage', 'batterylevel')),
@@ -88,7 +88,7 @@ function toSample(get: (plain: string) => unknown): Sample | null {
     gridV,
     onBattery: mode !== 'grid',
     ...(chargeW !== null ? { chargeW } : {}), ...(dischargeW !== null ? { dischargeW } : {}),
-    ...(volts !== null ? { battV: volts } : {}), ...(returnV !== null && returnV > 0 ? { returnV } : {}),
+    ...(volts !== null ? { battV: volts } : {}), ...(returnV !== null && returnV > 0 ? { returnV } : {}), ...(leaveV !== null && leaveV > 0 ? { leaveV } : {}),
   };
   if (mode === null) {
     let gridW = 0;
