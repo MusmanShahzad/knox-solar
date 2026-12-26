@@ -77,7 +77,7 @@ export function timeline(el, hours, opts = {}) {
   if (!W || !n) return;
   const id = `c${++uid}`, bw = W / n, x = (i) => +(i * bw).toFixed(1), f1 = (v) => +v.toFixed(1);
   const hasSky = hours.every((h) => typeof h.alt === 'number'), hasBatt = hours.some((h) => !h.none && h.battPct != null);
-  const p0 = 44, p1 = p0 + 140, r0 = p1 + 8, rh = 26, b0 = r0 + rh + 26, b1 = b0 + 32, foot = hasBatt ? b1 : r0 + rh, H = foot + 28;
+  const p0 = 52, p1 = p0 + 140, r0 = p1 + 8, rh = 26, b0 = r0 + rh + 26, b1 = b0 + 32, foot = hasBatt ? b1 : r0 + rh, H = foot + 28;
   const src = hours.map((h) => (h.none ? null : h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt'));
   const runs = [];
   src.forEach((k, i) => { const last = runs[runs.length - 1]; if (last && last.k === k) last.b = i; else runs.push({ k, a: i, b: i }); });
@@ -114,7 +114,7 @@ export function timeline(el, hours, opts = {}) {
   const boxes = [];
   const room = (cx, cy, w, h) => {
     const bx = [cx - w / 2, cy - h / 2, w, h];
-    if (bx[0] < -1 || bx[0] + w > W + 1 || bx[1] < 0) return false;
+    if (bx[0] < -1 || bx[0] + w > W + 1 || bx[1] < 28) return false;
     if (boxes.some((q) => bx[0] < q[0] + q[2] + 4 && q[0] < bx[0] + w + 4 && bx[1] < q[1] + q[3] + 2 && q[1] < bx[1] + h + 2)) return false;
     boxes.push(bx);
     return true;
@@ -128,7 +128,7 @@ export function timeline(el, hours, opts = {}) {
     const temp = h && h.tempC != null ? `${h.tempC}°` : '', pic = h && h.sky ? `<g transform="scale(.7)">${skyGlyph(h.sky, night)}</g>` : '';
     if (!line1 && !temp && !pic) return;
     const w2 = temp.length * 7 + (pic ? 20 : 0), w = Math.max(line1.length * 7, w2), hgt = (line1 ? 15 : 0) + (w2 ? 17 : 0);
-    const cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, px)), cy = py - 19 - hgt / 2;
+    const cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, px)), cy = py - 11 - hgt / 2;
     if (!room(cx, cy, w, hgt)) return;
     let y = cy - hgt / 2;
     if (line1) { s += `<text class="nl ${cls}" x="${f1(cx)}" y="${f1(y + 11.5)}" text-anchor="middle">${line1}</text>`; y += 15; }
@@ -138,7 +138,7 @@ export function timeline(el, hours, opts = {}) {
     const lit = (i) => (hasSky ? hours[i].alt > 0 : hours[i].pvW > 15);
     // The best of the sun in each stretch of daylight.
     let day = [];
-    const best = () => { const v = day.filter((i) => !hours[i].none); if (v.length) { const i = v.reduce((a, k) => (hours[k].pvW > hours[a].pvW ? k : a)); if (hours[i].pvW > 150 && !(opts.now && i < 2)) node(x(i + 0.5), ya(hours[i].pvW), 'n-sun', kw(hours[i].pvW), hasSky ? hours[i] : null); } day = []; }; // the present hour is in the numbers below
+    const best = () => { const v = day.filter((i) => !hours[i].none); if (v.length) { const i = v.reduce((a, k) => (hours[k].pvW > hours[a].pvW ? k : a)); if (hours[i].pvW > 150 && !(opts.now && i < 2)) node(x(i + 0.5), ya(hours[i].pvW), 'n-sun', '', hasSky ? hours[i] : null); } day = []; }; // the present hour is in the numbers below
     hours.forEach((_, i) => { if (lit(i)) day.push(i); else best(); });
     best();
     if (hasSky) {
@@ -161,13 +161,6 @@ export function timeline(el, hours, opts = {}) {
     // The points first, so no word is written over one; then their words, the sun's best before the rest.
     for (const [px, py, cls] of nodes) { s += `<circle class="node ${cls}" cx="${f1(px)}" cy="${f1(py)}" r="4.5"/>`; boxes.push([px - 6, py - 6, 12, 12]); }
     for (const v of nodes) label(...v);
-    // What the house draws, said once where there is room.
-    const top = live.reduce((a, i) => (hours[i].loadW > hours[a].loadW ? i : a));
-    const shade = live.filter((i) => hours[i].pvW < hours[i].loadW), by = (v) => [...v].sort((p, q) => hours[q].loadW - hours[p].loadW);
-    place: for (const dy of [-13, -29, 17]) for (const i of [...by(shade), ...by(live)]) {
-      const text = `House ${kw(hours[i].loadW)}`, w = text.length * 7.2, cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, x(i + 0.5))), cy = ya(hours[i].loadW) + dy;
-      if (cy + 8 < p1 && room(cx, cy, w, 16)) { s += `<text class="tag t-use" x="${f1(cx)}" y="${f1(cy + 4.5)}" text-anchor="middle">${text}</text>`; break place; }
-    }
   }
 
   // The ribbon names the colours: what runs the house, hour by hour.
@@ -230,19 +223,22 @@ export function timeline(el, hours, opts = {}) {
   if (!opts.now && hours[0].hour === 0) tick(0, '12 am', false);
 
   // The chosen hour: a line through every row, with a handle on the bar to drag.
-  s += `<g class="pickline"><line class="cursor" y1="${p0 - 8}" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/></g><g class="body" visibility="hidden"></g></svg>`;
+  s += `<g class="pickline"><line class="cursor" y1="${hasSky ? 26 : p0 - 8}" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/><circle class="pd pd-sun" r="5"/><circle class="pd pd-use" r="5"/></g><g class="body" visibility="hidden"></g></svg>`;
   const keep = el.querySelector('input')?.value;
   el.innerHTML = `${s}<input type="range" min="0" max="${n - 1}" step="1" value="0" aria-label="Choose an hour">`;
   el.style.setProperty('--bw', `${bw}px`);
 
   const input = el.querySelector('input'), line = el.querySelector('.pickline'), body = el.querySelector('.body');
-  // The sun or the moon, wearing that hour's weather, rides the curve to the chosen hour.
+  // The sun or the moon, wearing that hour's weather, heads the line; a dot on each curve shows what is read off it.
+  const dots = [el.querySelector('.pd-sun'), el.querySelector('.pd-use')];
   const stand = (i) => {
     const h = hours[i];
+    dots[0].setAttribute('visibility', h.none || h.pvW <= 15 ? 'hidden' : 'visible'); dots[0].setAttribute('cy', ya(h.pvW ?? 0));
+    dots[1].setAttribute('visibility', h.none ? 'hidden' : 'visible'); dots[1].setAttribute('cy', ya(h.loadW ?? 0));
     if (!hasSky || h.none) { body.setAttribute('visibility', 'hidden'); return; }
     body.setAttribute('visibility', 'visible');
-    body.setAttribute('transform', `translate(${f1(Math.min(W - 15, Math.max(15, x(i + 0.5))))} ${f1(Math.max(18, topY(i)))})`);
-    body.innerHTML = `<circle class="halo" r="14"/>${skyGlyph(h.sky, h.alt <= 0)}`;
+    body.setAttribute('transform', `translate(${f1(Math.min(W - 14, Math.max(14, x(i + 0.5))))} 14)`);
+    body.innerHTML = `<circle class="halo" r="13"/><g transform="scale(.9)">${skyGlyph(h.sky, h.alt <= 0)}</g>`;
   };
   const show = (i) => {
     stand(i);

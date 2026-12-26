@@ -240,7 +240,7 @@ function panelVerdict(r) {
 function readout(el, h, when) {
   const sky = skyWords(h), src = h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt';
   const runs = h.none ? '' : h.gridW >= 50 ? `On WAPDA, ${watts(h.gridW)}` : h.wapdaMin >= 1 && src !== 'wapda' ? `WAPDA for ${Math.round(h.wapdaMin)} min` : { sun: 'On sun', batt: 'On battery', wapda: 'On WAPDA' }[src];
-  const cell = (k, name, v) => `<div class="${k}"><dt>${name}</dt><dd>${esc(nb(v))}</dd></div>`;
+  const cell = (k, name, v) => `<div class="${k}"><dt><i></i>${name}</dt><dd>${esc(nb(v))}</dd></div>`;
   el.innerHTML = `<div class="rd-top">${h.alt == null ? '' : `<svg viewBox="-19 -19 38 38" aria-hidden="true"><rect x="-19" y="-19" width="38" height="38" fill="${skyColor(h.alt, h.sky)}"/>${skyGlyph(h.sky, h.alt <= 0)}</svg>`}<b>${esc(nb(when))}${sky ? `<small>${esc(nb(sky.charAt(0).toUpperCase() + sky.slice(1)))}</small>` : ''}</b>${runs ? `<span class="runs ${h.gridW >= 50 || h.wapdaMin >= 1 ? 'wapda' : src}"><i></i>${esc(nb(runs))}</span>` : ''}</div>
     ${h.none ? '<p class="none">No readings this hour.</p>' : `<dl class="rd-nums">${cell('k-sun', 'Sun', watts(h.pvW))}${cell('k-use', 'House', watts(h.loadW))}${h.battPct == null ? '' : cell('k-batt', 'Battery', `${Math.round(h.battPct)}%`)}</dl>`}`;
 }

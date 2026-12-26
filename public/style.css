@@ -503,3 +503,16 @@ body.touring{overflow:hidden}
 .readout .rd-top{flex-wrap:wrap}
 .readout .rd-top b{flex:1 1 110px;min-width:0}
 .readout .runs{max-width:100%;white-space:normal}
+
+/* The chosen hour on the curves: a dot for the sun and one for the house, in the colours of their cards */
+.chart .pd{stroke:var(--page);stroke-width:2.5}
+.chart .pd-sun{fill:var(--marigold)}.chart .pd-use{fill:var(--ink)}
+.chart .node{r:3.5;stroke-width:2}
+.rd-nums div{border-top:0;padding:8px 10px 9px}
+.rd-nums dt{display:flex;align-items:center;gap:6px}
+.rd-nums dt i{width:10px;height:10px;border-radius:50%;background:var(--marigold);flex:none}
+.rd-nums .k-use dt i{background:var(--ink)}.rd-nums .k-batt dt i{background:#45B3AB;border-radius:3px}
+.rd-nums{grid-template-columns:repeat(3,minmax(0,1fr))}
+.rd-nums div{min-width:0;padding-inline:8px}
+.rd-nums dt{min-width:0;flex-wrap:wrap;gap:4px 5px}
+.rd-nums dd{overflow-wrap:anywhere}
