@@ -35,18 +35,16 @@ export function moonPhase(date) { const d = (Date.parse(`${date}T12:00:00Z`) / 8
 const CLOUD = '<circle cx="-4.5" cy="1.5" r="4.2"/><circle cx="1" cy="-1.6" r="5.4"/><circle cx="6.2" cy="2" r="3.8"/><rect x="-4.5" y="1.6" width="10.7" height="4.2" rx="2.1"/>';
 const cloud = (x, y, k, cls = '') => `<g class="g-cloud ${cls}" transform="translate(${x} ${y}) scale(${k})">${CLOUD}</g>`;
 const sunDisc = (x, y, k) => `<g class="g-sun" transform="translate(${x} ${y}) scale(${k})"><circle r="5.2"/><path d="M0-9.6V-7.4M0 7.4V9.6M-9.6 0H-7.4M7.4 0H9.6M-6.8-6.8L-5.2-5.2M5.2 5.2L6.8 6.8M-6.8 6.8L-5.2 5.2M5.2-5.2L6.8-6.8"/></g>`;
-function moonDisc(x, y, k, phase) {
-  const id = `m${++uid}`, dx = phase < 0.5 ? -28 * phase : 28 * (1 - phase); // the dark part slides off as the moon fills
-  return `<g class="g-moon" transform="translate(${x} ${y}) scale(${k})"><clipPath id="${id}"><circle r="7"/></clipPath><circle class="lit" r="7"/><circle class="dark" r="7.4" cx="${dx.toFixed(1)}" clip-path="url(#${id})"/><circle class="rim" r="7"/></g>`;
-}
+// A crescent, whatever the date: the simplest sign for night.
+const moonDisc = (x, y, k) => `<g class="g-moon" transform="translate(${x} ${y}) scale(${k})"><path d="M2.6-7.6A7.8 7.8 0 1 0 7.6 5.2A6.4 6.4 0 0 1 2.6-7.6Z"/></g>`;
 const FALL = { rain: '<path class="g-rain" d="M-4 8.5l-1.6 4M1 8.5l-1.6 4M6 8.5l-1.6 4"/>', storm: '<path class="g-bolt" d="M2 6.5L-2.5 12H1L-.5 16.5L5 10.5H1.5Z"/>', snow: '<g class="g-snow"><circle cx="-4" cy="10" r="1.3"/><circle cx="1.5" cy="12" r="1.3"/><circle cx="6.5" cy="10" r="1.3"/></g>', fog: '<path class="g-fog" d="M-8 9.5H9M-5 13H6"/>' };
 /** A small picture of the sky, centred on 0,0 and about 24 wide: the sun or the moon, with whatever the weather adds. */
 export function skyGlyph(kind, night, phase = 0.5) {
   const body = (x, y, k) => (night ? moonDisc(x, y, k, phase) : sunDisc(x, y, k));
   if (!kind || kind === 'clear') return body(0, 0, 1);
-  if (kind === 'partly') return body(-3, -3, 0.85) + cloud(2.5, 3.5, 0.82);
-  if (kind === 'cloudy') return body(-4.5, -4.5, 0.62) + cloud(0.5, 1.5, 1.05);
-  if (kind === 'fog') return body(0, -3, 0.8) + FALL.fog;
+  if (kind === 'partly') return body(-3.5, -3, 0.8) + cloud(2, 3, 0.85);
+  if (kind === 'cloudy') return cloud(0, 0, 1.15);
+  if (kind === 'fog') return cloud(0, -3, 1) + FALL.fog;
   return cloud(0, -2.5, 1.05, kind === 'storm' ? 'heavy' : 'wet') + FALL[kind];
 }
 const DAY_WORDS = { clear: 'sunny', partly: 'partly cloudy', cloudy: 'cloudy', rain: 'rain', storm: 'thunderstorm', snow: 'snow', fog: 'fog' };
@@ -65,6 +63,10 @@ const ICONS = { sun: SUN, batt: BATT, wapda: TOWER };
 const kw = (w) => (w >= 1000 ? `${(w / 1000).toFixed(1)} kW` : `${Math.round(w / 10) * 10} W`);
 
 /**
+ * One picture of a stretch of hours. The area under the curve is coloured by what runs the house: sun, battery or WAPDA.
+ * The sun is the hill, what the house uses is the line, and sunrise, the peak, sunset and the night sit on the curve with
+ * their weather. The battery's level runs underneath on the same clock.
+ *
  * hours: [{ hour, pvW, loadW, battPct|null (level at the end of the hour), wapda: 0..1, none: no readings, midnight: day name,
  *           alt: sun height in degrees, sky: kind of weather or null, tempC, date: YYYY-MM-DD }]
  * opts: { startPct, floorPct, now: the first hour is the present, onHour(i), describe(i) }
@@ -73,120 +75,146 @@ export function timeline(el, hours, opts = {}) {
   drawn.set(el, [hours, opts]);
   const W = Math.round(el.clientWidth), n = hours.length;
   if (!W || !n) return;
-  const id = `c${++uid}`, bw = W / n, x = (i) => +(i * bw).toFixed(1);
-  // Rows, top to bottom.
-  const hasSky = hours.every((h) => typeof h.alt === 'number'), s0 = 30, s1 = 88, top = hasSky ? s0 : 32;
-  const a0 = hasSky ? s1 + 44 : 40, a1 = a0 + 76, b0 = a1 + 50, b1 = b0 + 84, r0 = b1 + 36, rh = 36, H = r0 + rh + 26;
+  const id = `c${++uid}`, bw = W / n, x = (i) => +(i * bw).toFixed(1), f1 = (v) => +v.toFixed(1);
+  const hasSky = hours.every((h) => typeof h.alt === 'number'), hasBatt = hours.some((h) => !h.none && h.battPct != null);
+  const p0 = 44, p1 = p0 + 140, r0 = p1 + 8, rh = 30, b0 = r0 + rh + 26, b1 = b0 + 32, foot = hasBatt ? b1 : r0 + rh, H = foot + 28;
   const src = hours.map((h) => (h.none ? null : h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt'));
+  const runs = [];
+  src.forEach((k, i) => { const last = runs[runs.length - 1]; if (last && last.k === k) last.b = i; else runs.push({ k, a: i, b: i }); });
+  const clip = (k) => `<clipPath id="${id}${k[0]}">${runs.filter((r) => r.k === k).map((r) => `<rect x="${x(r.a)}" y="0" width="${f1((r.b - r.a + 1) * bw)}" height="${p1}"/>`).join('')}</clipPath>`;
   let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-hidden="true"><defs>
     <pattern id="${id}h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" class="w-a"/><rect width="3.5" height="8" class="w-b"/></pattern>
-    <clipPath id="${id}r"><rect x="0" y="${r0}" width="${W}" height="${rh}" rx="9"/></clipPath>
-    ${hasSky ? `<clipPath id="${id}s"><rect x="0" y="${s0}" width="${W}" height="${s1 - s0}" rx="10"/></clipPath><linearGradient id="${id}g" x1="0" x2="1" y1="0" y2="0">${hours.map((h, i) => `<stop offset="${(((i + 0.5) / n) * 100).toFixed(2)}%" stop-color="${skyColor(h.alt, h.sky)}"/>`).join('')}</linearGradient>` : ''}</defs>`;
+    <linearGradient id="${id}y" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="sun-a"/><stop offset="1" class="sun-b"/></linearGradient>
+    <linearGradient id="${id}t" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="batt-a"/><stop offset="1" class="batt-b"/></linearGradient>
+    <clipPath id="${id}r"><rect x="0" y="${r0}" width="${W}" height="${rh}" rx="8"/></clipPath>
+    ${clip('wapda')}${clip('batt')}</defs>`;
 
-  // Row 0: the sky. Its colour follows the sun; the sun rides its real height, the moon keeps the night.
-  const up = Math.max(25, ...hours.map((h) => h.alt ?? 0));
-  const bodyY = (h) => (h.alt > 0 ? s1 - 9 - (h.alt / up) * (s1 - s0 - 24) : s1 - 12 - (Math.min(-h.alt, 45) / 45) * (s1 - s0 - 30));
-  if (hasSky) {
-    const known = hours.some((h) => h.sky);
-    s += `<text class="cap" x="0" y="${s0 - 10}">${known ? 'Sun, moon and weather' : 'Sun and moon'}</text><g clip-path="url(#${id}s)"><rect x="0" y="${s0}" width="${W}" height="${s1 - s0}" fill="url(#${id}g)"/>`;
-    // Stars where the night is clear.
-    hours.forEach((h, i) => { if (h.alt > -8 || (h.sky && h.sky !== 'clear' && h.sky !== 'partly')) return; const rnd = (v) => { const t = Math.sin(v * 127.1 + 311.7) * 43758.5453; return t - Math.floor(t); }; for (let k = 0; k < 2; k++) { const u = rnd(i * 2 + k), v = rnd(i * 2 + k + 0.37); s += `<circle class="star" cx="${(x(i) + u * bw).toFixed(1)}" cy="${(s0 + 5 + v * (s1 - s0 - 24)).toFixed(1)}" r="${u > 0.7 ? 1.2 : 0.8}"/>`; } });
-    // The sun's path for each day in view.
-    let arc = [];
-    const flush = () => { if (arc.length > 1) s += `<path class="arc" d="M${arc[0]}${curve(arc)}"/>`; arc = []; };
-    hours.forEach((h, i) => { if (h.alt > 0) arc.push([x(i + 0.5), +bodyY(h).toFixed(1)]); else flush(); });
-    flush();
-    // Cloud and rain along the top, once for each stretch of it.
-    let lastX = -99, lastK = null;
-    hours.forEach((h, i) => {
-      const k = h.sky && h.sky !== 'clear' ? h.sky : null, px = x(i + 0.5);
-      if (k && (k !== lastK || px - lastX >= 46) && px - lastX >= 26 && px > 12 && px < W - 12) { s += `<g class="mini${h.alt <= 0 ? ' at-night' : ''}" transform="translate(${px.toFixed(1)} ${s0 + 12}) scale(.62)">${k === 'partly' || k === 'cloudy' || k === 'fog' ? cloud(0, 0, k === 'partly' ? 0.8 : 1) + (k === 'fog' ? FALL.fog : '') : cloud(0, -2.5, 1, 'wet') + FALL[k]}</g>`; lastX = px; }
-      lastK = k;
-    });
-    // Sunrise and sunset, where the sun crosses the horizon.
-    const edge = [];
-    for (let i = 1; i < n; i++) {
-      const a = hours[i - 1].alt + 0.8, b = hours[i].alt + 0.8;
-      if ((a < 0) === (b < 0)) continue;
-      const t = a / (a - b), mins = Math.round(((hours[i - 1].hour + 0.5 + t) * 60) / 5) * 5, px = x(i - 0.5 + t), text = `${b > 0 ? 'rise' : 'set'} ${clock(Math.floor(mins / 60) % 24, mins % 60)}`;
-      if (px > 38 && px < W - 38 && edge.every((q) => Math.abs(q - px) > 78)) { edge.push(px); s += `<text class="edge" x="${px.toFixed(1)}" y="${s1 - 5}" text-anchor="middle">${text}</text>`; }
-    }
-    s += `</g><g class="body"></g>`;
-  }
-
-  // Days begin at a dashed line that runs through every row.
-  hours.forEach((h, i) => { if (i && h.hour === 0) s += `<path class="day" d="M${x(i)},${hasSky ? s1 + 6 : a0 - 8}V${r0 + rh + 8}"/>`; });
+  // A faint line every six hours; a stronger one where a new day begins.
+  hours.forEach((h, i) => { if (i && h.hour % 6 === 0) s += `<path class="${h.hour === 0 ? 'day' : 'gridl'}" d="M${x(i)},${p0 - 6}V${p1}"/>`; });
 
   // Stretches of hours that have readings.
   const spans = [];
   hours.forEach((h, i) => { if (h.none) return; const last = spans[spans.length - 1]; if (last && last[1] === i - 1) last[1] = i; else spans.push([i, i]); });
+  const peak = Math.max(800, ...hours.map((h) => Math.max(h.pvW ?? 0, h.loadW ?? 0))) * 1.08;
+  const ya = (w) => f1(p1 - (p1 - p0) * (w / peak));
 
-  // Row 1: the sun as a hill, what the house uses as a line over it. Where the hill is above the line, power is spare.
-  const peak = Math.max(800, ...hours.map((h) => Math.max(h.pvW ?? 0, h.loadW ?? 0))) * 1.12;
-  const ya = (w) => +(a1 - (a1 - a0) * (w / peak)).toFixed(1);
-  s += `<text class="cap" x="0" y="${a0 - 16}">Sun and what the house uses</text><path class="base" d="M0,${a1}H${W}"/>`;
+  // Under the house's line: teal where the battery gives, the sun's hill in front of it, red stripes where WAPDA runs the house.
+  let hill = '', lines = '', under = '';
   for (const [i0, i1] of spans) {
     const mid = (f) => [[x(i0), f(hours[i0])], ...Array.from({ length: i1 - i0 + 1 }, (_, k) => [x(i0 + k + 0.5), f(hours[i0 + k])]), [x(i1 + 1), f(hours[i1])]];
     const sun = mid((h) => ya(h.pvW)), use = mid((h) => ya(h.loadW));
-    s += `<path class="sun" d="M${sun[0]}${curve(sun)}V${a1}H${sun[0][0]}Z"/><path class="use" d="M${use[0]}${curve(use)}"/>`;
+    const area = (pts) => `M${pts[0]}${curve(pts)}V${p1}H${pts[0][0]}Z`;
+    under += `<path class="f-batt" fill="url(#${id}t)" clip-path="url(#${id}b)" d="${area(use)}"/>`;
+    hill += `<path class="f-sun" fill="url(#${id}y)" d="${area(sun)}"/>`;
+    lines += `<path class="f-wapda" fill="url(#${id}h)" clip-path="url(#${id}w)" d="${area(use)}"/><path class="sunline" d="M${sun[0]}${curve(sun)}"/><path class="use" d="M${use[0]}${curve(use)}"/>`;
   }
-  const live = hours.map((h, i) => (h.none ? -1 : i)).filter((i) => i >= 0);
-  if (live.length) {
-    const best = live.reduce((a, i) => (hours[i].pvW > hours[a].pvW ? i : a)), top = live.reduce((a, i) => (hours[i].loadW > hours[a].loadW ? i : a));
-    const clampX = (v, half) => Math.min(W - half, Math.max(half, v));
-    const sx = clampX(x(best + 0.5), 44);
-    if (hours[best].pvW > 150) s += `<text class="tag t-sun" x="${sx}" y="${Math.max(a0 - 2, ya(hours[best].pvW) - 7)}" text-anchor="middle">Sun ${kw(hours[best].pvW)}</text>`;
-    // The house label goes at its highest point, or at the start when that would sit on the sun's label.
-    let hi = top, hx = clampX(x(hi + 0.5), 50);
-    if (hours[best].pvW > 150 && Math.abs(hx - sx) < 104) { hi = live[0]; hx = clampX(x(hi + 0.5), 50); if (Math.abs(hx - sx) < 104) { hi = live[live.length - 1]; hx = clampX(x(hi + 0.5), 50); } }
-    s += `<text class="tag t-use" x="${hx}" y="${Math.max(a0 - 2, ya(hours[hi].loadW) - 8)}" text-anchor="middle">House ${kw(hours[hi].loadW)}</text>`;
-  }
+  s += `${under}${hill}${lines}<path class="base" d="M0,${p1}H${W}"/>`;
 
-  // Row 2: the battery, with the level the inverter keeps back.
-  const yb = (p) => +(b1 - (b1 - b0) * (Math.max(0, Math.min(100, p)) / 100)).toFixed(1);
-  s += `<text class="cap" x="0" y="${b0 - 26}">Battery</text><path class="base" d="M0,${b0}H${W}"/>`;
-  let prev = opts.startPct ?? null, seg = [], first = null, lastPt = null;
-  const marks = [];
-  const pour = () => {
-    if (seg.length > 1) { const p = seg.map(([px, v]) => [px, yb(v)]); s += `<path class="level" d="M${p[0]}${curve(p)}V${b1}H${p[0][0]}Z"/><path class="levelline" d="M${p[0]}${curve(p)}"/>`; }
-    seg = [];
+  // Words on the picture. Each asks for room first, so nothing is written over anything else.
+  const boxes = [];
+  const room = (cx, cy, w, h) => {
+    const bx = [cx - w / 2, cy - h / 2, w, h];
+    if (bx[0] < -1 || bx[0] + w > W + 1 || bx[1] < 0) return false;
+    if (boxes.some((q) => bx[0] < q[0] + q[2] + 4 && q[0] < bx[0] + w + 4 && bx[1] < q[1] + q[3] + 2 && q[1] < bx[1] + h + 2)) return false;
+    boxes.push(bx);
+    return true;
   };
-  hours.forEach((h, i) => {
-    if (h.none || h.battPct == null) { pour(); prev = null; return; }
-    if (!seg.length) { seg.push([x(i), prev ?? h.battPct]); first ??= [x(i), prev ?? h.battPct]; }
-    seg.push([x(i + 1), h.battPct]); prev = h.battPct; lastPt = [x(i + 1), h.battPct]; marks.push([x(i + 1), h.battPct]);
-  });
-  pour();
-  s += `<path class="base" d="M0,${b1}H${W}"/>`;
-  if (opts.floorPct > 0 && first) s += `<path class="reserve" d="M0,${yb(opts.floorPct)}H${W}"/><text class="scale" x="${W}" y="${yb(opts.floorPct) + 14}" text-anchor="end">reserve ${Math.round(opts.floorPct)}%</text>`;
-  if (first) {
-    // Name the start, the lowest and the highest point, as long as they do not sit on each other.
-    const lo = marks.reduce((a, m) => (m[1] < a[1] ? m : a), first), hi = marks.reduce((a, m) => (m[1] > a[1] ? m : a), first), placed = [];
-    const put = (pt, text) => {
-      const half = text.length * 3.6 + 4, px = Math.min(W - half, Math.max(half, pt[0]));
-      if (placed.some((q) => Math.abs(q - px) < 58)) return;
-      placed.push(px);
-      s += `<circle class="dot" cx="${Math.min(W - 4, Math.max(4, pt[0]))}" cy="${yb(pt[1])}" r="4"/><text class="tag t-batt" x="${px}" y="${yb(pt[1]) - 9}" text-anchor="middle">${text}</text>`;
-    };
-    put(first, `${opts.now ? 'Now ' : ''}${Math.round(first[1])}%`);
-    if (first[1] - lo[1] >= 6) put(lo, `${Math.round(lo[1])}%`);
-    if (hi[1] - Math.min(first[1], lo[1]) >= 6 && hi[1] - first[1] >= 4) put(hi, `${Math.round(hi[1])}%`);
-    if (lastPt && Math.abs(lastPt[1] - lo[1]) >= 6 && Math.abs(lastPt[1] - hi[1]) >= 6) put(lastPt, `${Math.round(lastPt[1])}%`);
+  const live = hours.map((h, i) => (h.none ? -1 : i)).filter((i) => i >= 0);
+  const topY = (i) => Math.min(ya(hours[i].pvW), ya(hours[i].loadW));
+  // A point on the curve: a small picture of the sky and how warm it is. The sun's best also says how much it gives.
+  const nodes = [];
+  const node = (...v) => nodes.push(v);
+  const label = (px, py, cls, line1, h, night = false) => {
+    const temp = h && h.tempC != null ? `${h.tempC}°` : '', pic = h && h.sky ? `<g transform="scale(.7)">${skyGlyph(h.sky, night)}</g>` : '';
+    if (!line1 && !temp && !pic) return;
+    const w2 = temp.length * 7 + (pic ? 20 : 0), w = Math.max(line1.length * 7, w2), hgt = (line1 ? 15 : 0) + (w2 ? 17 : 0);
+    const cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, px)), cy = py - 12 - hgt / 2;
+    if (!room(cx, cy, w, hgt)) return;
+    let y = cy - hgt / 2;
+    if (line1) { s += `<text class="nl ${cls}" x="${f1(cx)}" y="${f1(y + 11.5)}" text-anchor="middle">${line1}</text>`; y += 15; }
+    if (w2) s += `${pic ? `<g transform="translate(${f1(cx - w2 / 2 + 8)} ${f1(y + 8.5)})">${pic}</g>` : ''}<text class="nl2" x="${f1(cx + (pic ? 10 : 0))}" y="${f1(y + 13)}" text-anchor="middle">${temp}</text>`;
+  };
+  if (live.length) {
+    const lit = (i) => (hasSky ? hours[i].alt > 0 : hours[i].pvW > 15);
+    // The best of the sun in each stretch of daylight.
+    let day = [];
+    const best = () => { const v = day.filter((i) => !hours[i].none); if (v.length) { const i = v.reduce((a, k) => (hours[k].pvW > hours[a].pvW ? k : a)); if (hours[i].pvW > 150) node(x(i + 0.5), ya(hours[i].pvW), 'n-sun', kw(hours[i].pvW), hasSky ? hours[i] : null); } day = []; };
+    hours.forEach((_, i) => { if (lit(i)) day.push(i); else best(); });
+    best();
+    if (hasSky) {
+      // Sunrise and sunset, where the sun crosses the horizon.
+      for (let i = 1; i < n; i++) {
+        const a = hours[i - 1].alt + 0.8, b = hours[i].alt + 0.8;
+        if ((a < 0) === (b < 0) || hours[i - 1].none || hours[i].none) continue;
+        const t = a / (a - b), near = hours[b > 0 ? i : i - 1]; // the daylight side of the crossing
+        const yy = Math.min(ya(hours[i - 1].pvW + (hours[i].pvW - hours[i - 1].pvW) * t), ya(hours[i - 1].loadW + (hours[i].loadW - hours[i - 1].loadW) * t));
+        node(x(i - 0.5 + t), yy, 'n-edge', '', { ...near, sky: near.sky ?? 'clear' }, false);
+      }
+    }
+    // The night, with its moon, where there is a long enough one.
+    if (hasSky) {
+      let dark = [];
+      const moon = () => { if (dark.length >= 5) { const i = dark[Math.floor(dark.length / 2)]; if (!hours[i].none) node(x(i + 0.5), topY(i), 'n-night', '', { ...hours[i], sky: hours[i].sky ?? 'clear' }, true); } dark = []; };
+      hours.forEach((h, i) => { if (h.alt <= -6) dark.push(i); else moon(); });
+      moon();
+    }
+    // The points first, so no word is written over one; then their words, the sun's best before the rest.
+    for (const [px, py, cls] of nodes) { s += `<circle class="node ${cls}" cx="${f1(px)}" cy="${f1(py)}" r="4.5"/>`; boxes.push([px - 6, py - 6, 12, 12]); }
+    for (const v of nodes) label(...v);
+    // What the house draws, said once where there is room.
+    const top = live.reduce((a, i) => (hours[i].loadW > hours[a].loadW ? i : a));
+    const shade = live.filter((i) => hours[i].pvW < hours[i].loadW), dim = shade.length ? shade.reduce((a, i) => (hours[i].loadW > hours[a].loadW ? i : a)) : top;
+    for (const i of [dim, ...shade.filter((_, k) => k % 3 === 1), top, live[0], live[live.length - 1]]) {
+      const text = `House ${kw(hours[i].loadW)}`, w = text.length * 7.2, cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, x(i + 0.5))), cy = ya(hours[i].loadW) - 13;
+      if (room(cx, cy, w, 16)) { s += `<text class="tag t-use" x="${f1(cx)}" y="${f1(cy + 4.5)}" text-anchor="middle">${text}</text>`; break; }
+    }
   }
 
-  // Row 3: what runs the house, as one ribbon with the answer written in it.
-  s += `<text class="cap" x="0" y="${r0 - 10}">What runs the house</text><rect class="empty" x="0.75" y="${r0 + 0.75}" width="${W - 1.5}" height="${rh - 1.5}" rx="9"/><g clip-path="url(#${id}r)">`;
-  const runs = [];
-  src.forEach((k, i) => { const last = runs[runs.length - 1]; if (last && last.k === k) last.b = i; else runs.push({ k, a: i, b: i }); });
+  // The ribbon names the colours: what runs the house, hour by hour.
+  s += `<rect class="empty" x="0.75" y="${r0 + 0.75}" width="${W - 1.5}" height="${rh - 1.5}" rx="8"/><g clip-path="url(#${id}r)">`;
   for (const r of runs) {
     if (!r.k) continue;
     const rx = x(r.a), rw = (r.b - r.a + 1) * bw;
     s += `<rect class="r-${r.k}" x="${rx}" y="${r0}" width="${(rw + 0.5).toFixed(1)}" height="${rh}"${r.k === 'wapda' ? ` fill="url(#${id}h)"` : ''}/>`;
     if (r.a) s += `<path class="cut" d="M${rx},${r0}v${rh}"/>`;
     const word = rw >= NAMES[r.k].length * 8.2 + 44, cx = rx + rw / 2;
-    if (rw >= 24) s += `<g class="on-${r.k}"><g transform="translate(${(word ? cx - NAMES[r.k].length * 4.1 - 4 : cx).toFixed(1)} ${r0 + rh / 2}) scale(.36)">${ICONS[r.k]}</g>${word ? `<text class="word" x="${(cx + 9).toFixed(1)}" y="${r0 + rh / 2 + 5}" text-anchor="middle">${NAMES[r.k]}</text>` : ''}</g>`;
+    if (rw >= 24) s += `<g class="on-${r.k}"><g transform="translate(${(word ? cx - NAMES[r.k].length * 4.1 - 4 : cx).toFixed(1)} ${r0 + rh / 2}) scale(.34)">${ICONS[r.k]}</g>${word ? `<text class="word" x="${(cx + 9).toFixed(1)}" y="${r0 + rh / 2 + 4.5}" text-anchor="middle">${NAMES[r.k]}</text>` : ''}</g>`;
   }
   s += '</g>';
+
+  // The battery underneath, on the same clock, with the level the inverter keeps back.
+  if (hasBatt) {
+    const yb = (p) => f1(b1 - (b1 - b0) * (Math.max(0, Math.min(100, p)) / 100));
+    let prev = opts.startPct ?? null, seg = [], first = null, lastPt = null;
+    const marks = [];
+    const pour = () => {
+      if (seg.length > 1) { const pts = seg.map(([px, v]) => [px, yb(v)]); s += `<path class="level" d="M${pts[0]}${curve(pts)}V${b1}H${pts[0][0]}Z"/><path class="levelline" d="M${pts[0]}${curve(pts)}"/>`; }
+      seg = [];
+    };
+    hours.forEach((h, i) => {
+      if (h.none || h.battPct == null) { pour(); prev = null; return; }
+      if (!seg.length) { seg.push([x(i), prev ?? h.battPct]); first ??= [x(i), prev ?? h.battPct]; }
+      seg.push([x(i + 1), h.battPct]); prev = h.battPct; lastPt = [x(i + 1), h.battPct]; marks.push([x(i + 1), h.battPct]);
+    });
+    pour();
+    s += `<path class="base" d="M0,${b1}H${W}"/>`;
+    if (opts.floorPct > 0 && first) s += `<path class="reserve" d="M0,${yb(opts.floorPct)}H${W}"/>`;
+    if (first) {
+      // Name the start, the lowest and the highest point, as long as they do not sit on each other.
+      const lo = marks.reduce((a, m) => (m[1] < a[1] ? m : a), first), hi = marks.reduce((a, m) => (m[1] > a[1] ? m : a), first), placed = [];
+      const put = (pt, text) => {
+        const half = text.length * 3.7 + 4, px = Math.min(W - half, Math.max(half, pt[0]));
+        if (placed.some((q) => Math.abs(q[0] - px) < q[1] + half + 6)) return;
+        placed.push([px, half]);
+        s += `<circle class="dot" cx="${Math.min(W - 4, Math.max(4, pt[0]))}" cy="${yb(pt[1])}" r="3.5"/><text class="tag t-batt" x="${px}" y="${yb(pt[1]) - 8}" text-anchor="middle">${text}</text>`;
+      };
+      put(first, `Battery ${Math.round(first[1])}%`);
+      if (first[1] - lo[1] >= 6) put(lo, `${Math.round(lo[1])}%`);
+      if (hi[1] - Math.min(first[1], lo[1]) >= 6 && hi[1] - first[1] >= 4) put(hi, `${Math.round(hi[1])}%`);
+      if (lastPt && Math.abs(lastPt[1] - lo[1]) >= 6 && Math.abs(lastPt[1] - hi[1]) >= 6) put(lastPt, `${Math.round(lastPt[1])}%`);
+      if (opts.floorPct > 0) { const text = `reserve ${Math.round(opts.floorPct)}%`, half = text.length * 3.2; if (placed.every((q) => Math.abs(q[0] - (W - half)) > q[1] + half + 6)) s += `<text class="scale" x="${W}" y="${yb(opts.floorPct) - 5}" text-anchor="end">${text}</text>`; }
+    }
+  }
 
   // Clock: the moments the source changes matter most; the rest is filled in every six hours.
   const taken = [], free = (px, half) => px - half >= -2 && px + half <= W + 2 && taken.every(([q, h]) => Math.abs(q - px) >= h + half + 6);
@@ -194,28 +222,27 @@ export function timeline(el, hours, opts = {}) {
     const half = text.length * 3.5, px = Math.min(W - half, Math.max(half, x(i)));
     if (!free(px, half)) return;
     taken.push([px, half]);
-    s += `<text class="clock${bold ? ' strong' : ''}" x="${px}" y="${H - 7}" text-anchor="middle">${text}</text>`;
+    s += `<text class="clock${bold ? ' strong' : ''}" x="${px}" y="${H - 8}" text-anchor="middle">${text}</text>`;
   };
   if (opts.now) tick(0, 'now', true);
   runs.forEach((r) => { if (r.a && r.k) tick(r.a, clock(hours[r.a].hour), true); });
   hours.forEach((h, i) => { if (i && h.hour === 0 && h.midnight) tick(i, h.midnight, false); });
   hours.forEach((h, i) => { if (i && h.hour % 6 === 0) tick(i, clock(h.hour), false); });
 
-  s += `<line class="cursor" y1="${hasSky ? s0 : a0 - 8}" y2="${r0 + rh}" visibility="hidden"/></svg>`;
+  s += `<line class="cursor" y1="${p0 - 8}" y2="${foot}" visibility="hidden"/><g class="body" visibility="hidden"></g></svg>`;
   const keep = el.querySelector('input')?.value;
   el.innerHTML = `${s}<input type="range" min="0" max="${n - 1}" step="1" value="0" aria-label="Choose an hour">`;
   el.style.setProperty('--bw', `${bw}px`);
 
   const input = el.querySelector('input'), cursor = el.querySelector('.cursor'), body = el.querySelector('.body');
-  // The sun or the moon, wearing that hour's weather, stands where the chosen hour is.
+  // The sun or the moon, wearing that hour's weather, rides the curve to the chosen hour.
   const stand = (i) => {
-    if (!body) return;
-    const h = hours[i], px = Math.min(W - 15, Math.max(15, x(i + 0.5)));
-    body.setAttribute('transform', `translate(${px.toFixed(1)} ${Math.min(s1 - 13, Math.max(s0 + 13, bodyY(h))).toFixed(1)})`);
-    body.innerHTML = `<circle class="halo" r="15"/>${skyGlyph(h.sky, h.alt <= 0, h.date ? moonPhase(h.date) : 0.5)}`;
+    const h = hours[i];
+    if (!hasSky || h.none) { body.setAttribute('visibility', 'hidden'); return; }
+    body.setAttribute('visibility', 'visible');
+    body.setAttribute('transform', `translate(${f1(Math.min(W - 15, Math.max(15, x(i + 0.5))))} ${f1(Math.max(18, topY(i)))})`);
+    body.innerHTML = `<circle class="halo" r="15"/>${skyGlyph(h.sky, h.alt <= 0)}`;
   };
-  const liveIdx = hours.map((h, i) => (h.none ? -1 : i)).filter((i) => i >= 0), partial = liveIdx.length && liveIdx[liveIdx.length - 1] < n - 1;
-  if (hasSky) stand(opts.now ? 0 : partial ? liveIdx[liveIdx.length - 1] : hours.reduce((a, h, i) => (h.alt > hours[a].alt ? i : a), 0));
   const pick = () => {
     const i = +input.value, px = x(i + 0.5);
     stand(i);
@@ -231,11 +258,9 @@ export function timeline(el, hours, opts = {}) {
 }
 
 /** The three rows as grey shapes, while the readings are on their way. */
-export const timelineSkeleton = () => `<svg class="skpic" viewBox="0 -92 350 422" aria-hidden="true">
-  <rect class="sk" x="0" y="-86" width="150" height="13" rx="6"/><rect class="sk" x="0" y="-62" width="350" height="58" rx="10"/>
-  <rect class="sk" x="0" y="14" width="170" height="13" rx="6"/><path class="sk" d="M0 112C40 112 70 108 110 100S150 44 185 44S225 96 260 104S320 112 350 112V116H0Z"/>
-  <rect class="sk" x="0" y="142" width="60" height="13" rx="6"/><path class="sk" d="M0 176C40 176 60 236 110 240H170C200 236 205 176 240 172S300 180 350 236V250H0Z"/>
-  <rect class="sk" x="0" y="268" width="130" height="13" rx="6"/><rect class="sk" x="0" y="290" width="350" height="36" rx="9"/>
+export const timelineSkeleton = () => `<svg class="skpic" viewBox="0 0 350 310" aria-hidden="true">
+  <path class="sk" d="M0 174C40 174 70 168 110 154S150 52 185 52S225 146 260 162S320 174 350 174V184H0Z"/>
+  <rect class="sk" x="0" y="192" width="350" height="30" rx="8"/><rect class="sk" x="0" y="248" width="350" height="32" rx="8"/><rect class="sk" x="0" y="292" width="350" height="10" rx="5"/>
 </svg>`;
 
 let timer;

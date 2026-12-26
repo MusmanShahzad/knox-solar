@@ -144,7 +144,7 @@ function renderNow() {
     timeline($('forecast'), pts, {
       startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('forecast-readout'), pts[i], say(i)),
     });
-    if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Touch the chart and slide: the sun and moon follow your finger.';
+    if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Touch the chart and slide: the sun, moon and weather follow your finger.';
   }
 
   $('use-block').hidden = !l?.flow;
@@ -239,8 +239,8 @@ function panelVerdict(r) {
 
 // What the chosen hour says: a small picture of its sky, the hour and weather, then the numbers.
 function readout(el, h, line) {
-  const at = line.indexOf(': '), when = line.slice(0, at), rest = line.slice(at + 2), sky = skyWords(h);
-  el.innerHTML = `${h.alt == null ? '' : `<svg viewBox="-19 -19 38 38" aria-hidden="true"><rect x="-19" y="-19" width="38" height="38" fill="${skyColor(h.alt, h.sky)}"/>${skyGlyph(h.sky, h.alt <= 0, h.date ? moonPhase(h.date) : 0.5)}</svg>`}<span><b>${esc(nb(`${when}${sky ? `, ${sky}` : ''}`))}</b><span>${esc(nb(rest.charAt(0).toUpperCase() + rest.slice(1)))}</span></span>`;
+  const at = line.indexOf(': '), when = line.slice(0, at), rest = line.slice(at + 2), sky = skyWords(h), src = h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt';
+  el.innerHTML = `${h.alt == null ? '' : `<svg viewBox="-19 -19 38 38" aria-hidden="true"><rect x="-19" y="-19" width="38" height="38" fill="${skyColor(h.alt, h.sky)}"/>${skyGlyph(h.sky, h.alt <= 0)}</svg>`}<span><b>${esc(nb(`${when}${sky ? `, ${sky}` : ''}`))}</b><span>${esc(nb(rest.charAt(0).toUpperCase() + rest.slice(1)))}</span>${h.none ? '' : `<span class="runs ${src}"><i></i>${{ sun: 'Running on sun, no WAPDA', batt: 'Running on battery, no WAPDA', wapda: 'Running on WAPDA' }[src]}</span>`}</span>`;
 }
 // The weather of a whole day as one small picture.
 const dayKind = (w) => (!w ? null : /thunder/i.test(w.sky) ? 'storm' : /snow/i.test(w.sky) ? 'snow' : /rain/i.test(w.sky) ? 'rain' : /^fog/i.test(w.sky) ? 'fog' : /^cloudy/i.test(w.sky) ? 'cloudy' : /partly/i.test(w.sky) ? 'partly' : 'clear');
@@ -305,7 +305,7 @@ function renderDays() {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
     const pts = d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples, alt: h.alt, sky: h.sky, tempC: h.tempC, date: d.date }));
     timeline($('day-chart'), pts, { floorPct: plan.settings.batteryFloorPct, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('day-readout'), pts[i], say(i)) });
-    if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide: the sun and moon follow your finger.';
+    if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide: the sun, moon and weather follow your finger.';
   }
   $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'It did not run at all.' : 'No readings.'}</li>`;
   const lasted = (m) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} min`);

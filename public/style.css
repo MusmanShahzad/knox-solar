@@ -432,3 +432,45 @@ body.touring{overflow:hidden}
 .week button .wxi.none{visibility:hidden}
 .g-sun.plain circle{stroke:none}
 .week .g-cloud{fill:#AEBBC9}.week .g-cloud.wet{fill:#93A3B5}
+
+/* One chart: the area under the curve is coloured by what runs the house */
+.chart{--sun-a:#FFC83D;--sun-b:#FFE9A8;--batt-a:#3FB6AE;--batt-b:#9ADBD6;--amber:#8A5A00;--teal-ink:#1F7E78}
+.chart .sun-a{stop-color:var(--sun-a)}.chart .sun-b{stop-color:var(--sun-b)}
+.chart .batt-a{stop-color:var(--batt-a)}.chart .batt-b{stop-color:var(--batt-b)}
+.chart .sunline{fill:none;stroke:var(--marigold);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.chart .gridl{stroke:var(--rule);stroke-width:1;stroke-dasharray:2 4;fill:none}
+.chart .lg{font-size:12.5px;font-weight:600;fill:var(--ink-2)}
+.chart .lg-sun{fill:var(--marigold)}.chart .lg-batt{fill:var(--batt-a)}
+.chart .node{fill:var(--page);stroke-width:2.5;stroke:var(--ink)}
+.chart .node.n-sun{stroke:var(--marigold)}.chart .node.n-night{stroke:var(--ink-2)}
+.chart .nl{font-size:12.5px;font-weight:700;fill:var(--ink);paint-order:stroke;stroke:var(--page);stroke-width:3.5px;stroke-linejoin:round}
+.chart .nl.n-sun{fill:var(--amber)}
+.chart .nl2{font-size:12px;font-weight:600;fill:var(--ink-2);paint-order:stroke;stroke:var(--page);stroke-width:3.5px;stroke-linejoin:round}
+.chart .src text{font-size:12.5px;font-weight:700;paint-order:stroke;stroke:var(--page);stroke-width:3.5px;stroke-linejoin:round}
+.chart .s-wapda text{fill:var(--wapda-ink)}.chart .s-wapda>g{fill:none;stroke:var(--wapda-ink)}
+.chart .s-batt text{fill:var(--teal-ink)}.chart .s-batt>g{fill:var(--teal-ink);stroke:none}
+.chart .tag.t-batt{font-size:12px}
+.chart .halo{fill:var(--page);opacity:.92;stroke:var(--rule);stroke-width:1}
+.chart .body .g-cloud{fill:#C3CEDA}.chart .body .g-cloud.wet{fill:#9FAEC0}
+.chart .nl2+g .g-cloud,.chart g .g-cloud{fill:#B4C1CF}
+.chart .g-moon .dark{fill:#4A5876}
+.chart .level{opacity:.9}
+@media (prefers-color-scheme:dark){
+  .chart{--sun-a:#F5A800;--sun-b:#6B5522;--batt-a:#3FB6AE;--batt-b:#245F66;--amber:#FFD477;--teal-ink:#7FD6CF}
+  .chart .sunline{filter:drop-shadow(0 0 5px rgba(245,168,0,.65))}
+  .chart .g-moon .dark{fill:#1A2A52}
+}
+/* The source of the chosen hour, as a small tag */
+.readout .runs{display:inline-flex;align-items:center;gap:6px;margin-top:4px;padding:2px 9px 2px 7px;border-radius:99px;font-size:.84rem;font-weight:650;background:var(--page);color:var(--ink)}
+.readout .runs i{width:9px;height:9px;border-radius:50%;background:var(--marigold)}
+.readout .runs.batt i{background:#3FB6AE}.readout .runs.wapda i{background:var(--brick)}
+
+/* Quieter chart: small pictures and numbers only */
+.g-moon path{fill:#F3E7A6;stroke:#C9B458;stroke-width:1}
+.g-sun circle{stroke:none}
+.chart .nl{font-size:13px}
+.chart .nl2{font-size:12px;font-weight:650}
+.chart .node{r:4}
+.chart .on-wapda g{fill:none;stroke:#fff}
+.chart .word{font-size:13px}
+@media (prefers-color-scheme:dark){.g-moon path{stroke:none}}
