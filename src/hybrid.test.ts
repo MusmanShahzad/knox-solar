@@ -351,3 +351,43 @@ test('history is added up from readings when the platform keeps no daily totals'
   asked = []; await accounts.tick();
   assert.deepEqual(asked.filter((d) => d < '2026-12-15'), [], 'once the start is found it stops looking further back');
 });
+
+test('the sky hour by hour: sun height, weather, and a stretch on WAPDA that began yesterday', async () => {
+  const { sunAlt, skyKind } = await import('./sky.js'), { PlanService } = await import('./plan.js'), { MockWeather } = await import('./mock.js');
+  const isb = { lat: 33.7, lon: 73.1 };
+  // Islamabad: the sun stands about 33° high at noon in late December, about 80° in late June, and is down at night.
+  assert.ok(Math.abs(sunAlt(isb, 5, n('2026-12-22 12:05:00')) - 32.9) < 1.5);
+  assert.ok(Math.abs(sunAlt(isb, 5, n('2026-06-21 12:10:00')) - 79.7) < 1.5);
+  assert.ok(sunAlt(isb, 5, n('2026-12-22 21:00:00')) < -30);
+  const rise = [6, 7, 8].map((h) => sunAlt(isb, 5, n(`2026-12-22 0${h}:00:00`)));
+  assert.ok(rise[0] < 0 && rise[1] < 1 && rise[2] > 5, 'sunrise a little after seven in December');
+  const f = (code: number | undefined, cloudPct: number) => ({ time: 0, radiationWm2: 0, cloudPct, tempC: 10, ...(code === undefined ? {} : { code }) });
+  assert.deepEqual([f(0, 5), f(2, 40), f(3, 90), f(61, 90), f(95, 90), f(73, 90), f(45, 100), f(undefined, 80)].map(skyKind), ['clear', 'partly', 'cloudy', 'rain', 'storm', 'snow', 'fog', 'cloudy']);
+
+  const utc = Date.UTC(2026, 11, 17, 10, 20) / 1000, local = () => n('2026-12-17 15:20:00'), t = new MockTransport(local);
+  const svc = new PlanService({ inverter: new InverterClient(t, () => utc, local), weather: new MockWeather(t.world), getSettings: () => settings(), now: local, nowS: () => utc });
+  const plan = await svc.plan();
+  assert.equal(plan.offsetH, 5);
+  const ahead = plan.forecast.hours;
+  assert.ok(ahead.every((h) => typeof h.alt === 'number' && h.sky && typeof h.tempC === 'number'));
+  assert.ok(ahead.find((h) => h.hour === 12)!.alt! > 25 && ahead.find((h) => h.hour === 23)!.alt! < -20);
+  const day = plan.days.at(-2)! as any;
+  assert.ok(day.hours.length === 24 && day.hours[12].alt > 25 && day.hours[2].alt < 0 && day.hours[12].sky);
+  // A day long ago: its weather is asked for, and the week it belongs to comes as seven lines.
+  const old = await svc.day('2026-11-20');
+  assert.ok(old.hours[13].sky && old.hours[13].alt! > 20 && old.weather);
+  const wk = await svc.week('2026-11-22');
+  assert.deepEqual([wk.from, wk.to, wk.days.length, wk.days.map((d) => d.date)[3]], ['2026-11-16', '2026-11-22', 7, '2026-11-19']);
+  assert.ok(wk.days.every((d) => d.samples > 200 && d.loadKwh > 0 && d.weather && !('hours' in d)));
+
+  // On WAPDA since yesterday evening, with readings a minute either side of midnight.
+  const at = (date: string, list: Array<[string, boolean]>) => list.map(([hm, own]) => ({ ts: n(`${date} ${hm}:00`), pvW: 0, loadW: 400, battPct: 30, loadPct: null, gridV: 230, onBattery: own }));
+  const five = (from: number, to: number, own: (m: number) => boolean) => Array.from({ length: (to - from) / 5 }, (_, k) => { const m = from + k * 5 + 1; return [`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, own(m)] as [string, boolean]; });
+  const base = { settings: settings(), live: null, forecast: null, location: null, weatherError: null, dayBefore: [] };
+  let p = composePlan({ ...base, now: n('2026-12-25 09:30:00'), today: at('2026-12-25', five(0, 570, () => false)), yesterday: at('2026-12-24', five(0, 1440, (m) => m < 21 * 60 + 40)) });
+  assert.equal(p.hero.title, 'On WAPDA since yesterday, 9:41 pm');
+  p = composePlan({ ...base, now: n('2026-12-25 09:30:00'), today: at('2026-12-25', five(0, 570, () => false)), yesterday: at('2026-12-24', five(0, 1440, () => false)) });
+  assert.equal(p.hero.title, 'On WAPDA for more than a day');
+  p = composePlan({ ...base, now: n('2026-12-25 09:30:00'), today: at('2026-12-25', five(0, 570, (m) => m < 300)), yesterday: at('2026-12-24', five(0, 1440, () => false)) });
+  assert.equal(p.hero.title, 'On WAPDA since 5:01 am', 'a stretch that began today is told as before');
+});

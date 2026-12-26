@@ -51,11 +51,14 @@ export const REASON: Record<GridSpan['reason'], string> = {
 export const waitingForVolts = (l: NonNullable<Plan['latest']>) => l.returnV !== null && l.battV !== null && l.battV < l.returnV && (l.battPct ?? 0) >= 40;
 
 /** When the current stretch on WAPDA began, following it back across midnight. */
-function wapdaSince(today: DayReport, yesterday: DayReport): GridSpan | null {
+/** The stretch on WAPDA that is still running, followed back over midnight when it began the day before. */
+function wapdaSince(today: DayReport, yesterday: DayReport): (GridSpan & { yesterday?: boolean; allDay?: boolean }) | null {
   const span = today.gridSpans[today.gridSpans.length - 1];
   if (!span) return null;
   const prev = yesterday.gridSpans[yesterday.gridSpans.length - 1];
-  return span.start === '00:00' && prev && prev.end === '00:00' ? { ...span, start: prev.start } : span;
+  // Readings come every five minutes, so "from the start of today" and "to the end of yesterday" are within a reading of midnight.
+  const early = span.start <= '00:10', late = !!prev && (prev.end >= '23:45' || (prev.end <= '00:10' && (prev.start > prev.end || prev.minutes >= 1000))); // an end just past midnight is written as the next day's first minutes
+  return early && late ? { ...span, start: prev.start, yesterday: true, allDay: prev.start <= '00:10' } : span;
 }
 
 export interface VoiceInput {
@@ -88,7 +91,7 @@ function heroFor(i: VoiceInput, l: NonNullable<Plan['latest']>): Hero {
 
   if (!l.onBattery) {
     const span = wapdaSince(i.today, i.yesterday);
-    const title = span ? `On WAPDA since ${clock(span.start)}` : 'On WAPDA';
+    const title = !span ? 'On WAPDA' : span.allDay ? 'On WAPDA for more than a day' : `On WAPDA since ${span.yesterday ? 'yesterday, ' : ''}${clock(span.start)}`;
     const back = i.hours.findIndex((h) => h.gridW < 50 && h.pvW > h.loadW);
     let body: string;
     switch (waitingForVolts(l) && span?.reason === 'battery_full_on_grid' ? 'grid_priority' : span?.reason) {

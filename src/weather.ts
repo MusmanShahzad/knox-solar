@@ -4,6 +4,8 @@ import { HourForecast, parseOpenMeteo } from './planner.js';
 export interface WeatherProvider {
   forecast(lat: number, lon: number): Promise<HourForecast[]>;
   geocode(city: string): Promise<{ lat: number; lon: number }>;
+  /** Hourly weather as it was on past days, first to last (YYYY-MM-DD). */
+  past?(lat: number, lon: number, from: string, to: string, daysAgo: number): Promise<HourForecast[]>;
 }
 
 export class OpenMeteo implements WeatherProvider {
@@ -25,6 +27,13 @@ export class OpenMeteo implements WeatherProvider {
     const hours = parseOpenMeteo(await this.json(url, 'Weather request'));
     if (hours.length === 0) throw new Error('Weather service returned no hourly data');
     return hours;
+  }
+
+  /** The forecast service keeps about three months; an archive holds what is older (it trails the present by a few days). */
+  async past(lat: number, lon: number, from: string, to: string, daysAgo: number): Promise<HourForecast[]> {
+    const host = daysAgo > 85 ? 'https://archive-api.open-meteo.com/v1/archive' : 'https://api.open-meteo.com/v1/forecast';
+    const url = `${host}?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&hourly=shortwave_radiation,cloud_cover,temperature_2m,weather_code&timezone=auto&start_date=${from}&end_date=${to}`;
+    return parseOpenMeteo(await this.json(url, 'Weather request'));
   }
 
   async geocode(city: string): Promise<{ lat: number; lon: number }> {

@@ -1,4 +1,6 @@
 /** Stitches inverter data + weather + settings into the single "plan" the dashboard shows. */
+import { LoginRefused } from './transport.js';
+import { HourSky, Place, hourSky, placeFor } from './sky.js';
 import {
   Assessment, DayOutlook, DayReport, EnergySettings, HourForecast, Insight, Sample, SimHour, SolarWindow,
   DayWeather, Learned, PanelHealth, ReturnRule, analyzeDay, applyLearned, assess, dayYield, learnYield, panelHealth, skyOf, weatherOf, calibrate, dailyOutlook, durationsH, freeSolarWindows, gridOf, hourlyLoadProfile, missingForPlanning,
@@ -34,7 +36,7 @@ export interface DaySummary {
 
 /** Everything the app shows about one day. */
 export interface DayDetail extends DaySummary {
-  hours: Array<{ hour: number; pvW: number; loadW: number; battPct: number | null; wapdaMin: number; samples: number }>;
+  hours: Array<{ hour: number; pvW: number; loadW: number; battPct: number | null; wapdaMin: number; samples: number } & Partial<HourSky>>;
   wapda: Array<{ start: string; end: string; minutes: number; kwh: number; why: string }>;
   loads: LoadEvent[];
   /** kWh along each path. */
@@ -91,6 +93,8 @@ export interface Plan {
   review: ReviewItem[];
   /** Whether the panels give what they used to in the same sunshine. */
   panels: PanelHealth;
+  /** The house's clock minus universal time, in hours. */
+  offsetH: number;
   /** The sky at this hour, from the weather service. */
   weatherNow: { sky: string; tempC: number; cloudPct: number } | null;
   /** How many past hours of real sunshine the forecast was learned from; 0 while it still uses the formula. */
@@ -160,16 +164,19 @@ export interface PlanInputs {
   faults?: Watch['faults'];
   setup?: Record<string, string>;
   shape?: SystemShape | null;
+  /** The house's clock minus universal time, in hours. */
+  offsetH?: number;
 }
 
 /** Everything the app shows about one day of samples. */
-export function dayDetail(d: Sample[], s: EnergySettings, date: string, fc: HourForecast[] | null = null): DayDetail {
-  const r = analyzeDay(d, s, date);
+export function dayDetail(d: Sample[], s: EnergySettings, date: string, fc: HourForecast[] | null = null, at: { place: Place | null; offsetH: number } | null = null): DayDetail {
+  const r = analyzeDay(d, s, date), day0 = Date.parse(`${date}T00:00:00Z`) / 1000;
+  const wx = fc ? new Map(fc.map((f) => [f.time, f])) : null, sky = (hour: number) => (at ? hourSky(day0 + hour * 3600, placeFor(at.place, at.offsetH), at.offsetH, wx) : {});
   return {
     date, samples: r.samples, solarKwh: r.solarKwh, loadKwh: r.loadKwh, gridKwh: r.gridKwhEst,
     selfSufficiencyPct: r.selfSufficiencyPct, gridMinutes: r.gridMinutes,
     gridRs: s.tariffPerKwh > 0 ? Math.round(r.gridKwhEst * s.tariffPerKwh) : null,
-    hours: r.hourly.map((h) => ({ hour: h.hour, pvW: h.avgPvW, loadW: h.avgLoadW, battPct: h.battPct, wapdaMin: h.gridMinutes, samples: h.samples })),
+    hours: r.hourly.map((h) => ({ hour: h.hour, pvW: h.avgPvW, loadW: h.avgLoadW, battPct: h.battPct, wapdaMin: h.gridMinutes, samples: h.samples, ...sky(h.hour) })),
     wapda: r.gridSpans.filter((g) => g.minutes >= 10 && g.kwh >= 0.05).map((g) => ({ start: g.start, end: g.end, minutes: g.minutes, kwh: g.kwh, why: REASON[g.reason] })),
     loads: detectLoads(d).slice(0, 5),
     flow: sumFlow(d, durationsH(d)),
@@ -229,7 +236,8 @@ export function composePlan(i: PlanInputs): Plan {
     recs.push(...recommendations(sim, windows, outlook, s, calib, i.now));
   }
 
-  const details: DayDetail[] = days.map((d, k) => dayDetail(d, s, dateStr(i.now - k * 86400), i.forecast)).reverse();
+  const offsetH = i.offsetH ?? 5, at = { place: i.location, offsetH };
+  const details: DayDetail[] = days.map((d, k) => dayDetail(d, s, dateStr(i.now - k * 86400), i.forecast, at)).reverse();
   // Panel output per unit of strong sunshine, day by day: the record that shows dust building up.
   const yields = i.forecast ? days.map((d, k) => [dateStr(i.now - k * 86400), dayYield(d, i.forecast!)] as const).filter((x): x is readonly [string, number] => x[1] !== null && x[0] !== todayDate).map(([d, v]) => [d, v] as [string, number]) : [];
   const known = new Map<string, number>([...(i.perf ?? []), ...yields]);
@@ -307,7 +315,8 @@ export function composePlan(i: PlanInputs): Plan {
     calibration: Math.round((learned?.overall != null && s.panelKw > 0 ? Math.min(1.6, Math.max(0.3, learned.overall / (s.panelKw * s.performanceRatio))) : calib) * 100) / 100,
     today: todayRep,
     yesterday: yesterdayRep,
-    forecast: { hours: sim, windows, outlook },
+    forecast: { hours: (() => { const wx = i.forecast ? new Map(i.forecast.map((f) => [f.time, f])) : null; return sim.map((h) => ({ ...h, ...hourSky(Date.parse(`${h.time.replace(' ', 'T')}:00Z`) / 1000, placeFor(i.location, offsetH), offsetH, wx) })); })(), windows, outlook },
+    offsetH,
     week,
     money,
     bigLoads: { today: bigToday, yesterday: bigYest },
@@ -408,6 +417,39 @@ export class PlanService {
     return true;
   }
 
+  /** The weather as it was from one day to another: from the forecast already in hand when it reaches, else asked for. */
+  private old = new Map<string, HourForecast[]>();
+  private async weatherFor(place: Place | null, from: string, to: string): Promise<HourForecast[] | null> {
+    if (!place) return null;
+    const have = (v: HourForecast[]) => [from, to].every((d) => v.filter((f) => dateStr(f.time) === d).length >= 20);
+    if (this.fc && have(this.fc.v)) return this.fc.v;
+    const key = `${from}/${to}/${place.lat.toFixed(2)},${place.lon.toFixed(2)}`, kept = this.old.get(key);
+    if (kept) return kept;
+    if (!this.d.weather.past) return null;
+    try {
+      const next = dateStr(Date.parse(`${to}T00:00:00Z`) / 1000 + 86400), today = dateStr(this.nowN());
+      const v = await this.d.weather.past(place.lat, place.lon, from, next > today ? today : next, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000));
+      if (this.old.size > 30) this.old.clear();
+      this.old.set(key, v);
+      return v;
+    } catch { return null; }
+  }
+
+  /** Everything about one past day, with the sky over it. */
+  async day(date: string): Promise<DayDetail> {
+    const [h, plan] = await Promise.all([this.d.inverter.history(date), this.plan().catch(() => null)]);
+    const place = plan?.location ?? null, offsetH = plan?.offsetH ?? (this.nowN() - this.nowS()) / 3600;
+    return dayDetail(h, plan?.settings ?? this.d.getSettings(), date, await this.weatherFor(place, date, date), { place, offsetH });
+  }
+
+  /** The seven days that end on `end`, one line each. */
+  async week(end: string) {
+    const t = Date.parse(`${end}T00:00:00Z`) / 1000, dates = [6, 5, 4, 3, 2, 1, 0].map((k) => dateStr(t - k * 86400)), plan = await this.plan().catch(() => null);
+    const [wx, ...hist] = await Promise.all([this.weatherFor(plan?.location ?? null, dates[0], dates[6]), ...dates.map((d) => this.d.inverter.history(d).catch((e) => { if (e instanceof LoginRefused) throw e; return [] as Sample[]; }))]);
+    const s = plan?.settings ?? this.d.getSettings();
+    return { from: dates[0], to: dates[6], days: hist.map((h, k) => { const { hours: _h, wapda: _w, loads: _l, flow: _f, outages: _o, ...d } = dayDetail(h, s, dates[k], wx); return d; }) };
+  }
+
   private async forecast(lat: number, lon: number): Promise<HourForecast[]> {
     if (this.fc && Math.abs(this.fc.lat - lat) < 1e-6 && Math.abs(this.fc.lon - lon) < 1e-6 && this.nowS() - this.fc.at < FORECAST_TTL_S) return this.fc.v;
     const v = await this.d.weather.forecast(lat, lon);
@@ -449,7 +491,7 @@ export class PlanService {
       dayBefore: t2.status === 'fulfilled' ? t2.value : [],
       older: olderR.map((r) => (r.status === 'fulfilled' ? (r.value as Sample[]) : [])),
       live: liveR.status === 'fulfilled' ? liveR.value.sample : null,
-      forecast, location, weatherError, plantName: plant.name,
+      forecast, location, weatherError, plantName: plant.name, offsetH: Math.round(((this.nowN() - this.nowS()) / 3600) * 4) / 4,
       unreadable: liveR.status === 'fulfilled' && liveR.value.sample === null && Object.keys(liveR.value.readings).length > 0,
     });
     this.plan_ = { at: this.nowS(), v: plan };

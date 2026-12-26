@@ -196,4 +196,10 @@ export class MockWeather implements WeatherProvider {
   constructor(private readonly world: MockWorld) {}
   async forecast(): Promise<HourForecast[]> { return this.world.forecast(); }
   async geocode(): Promise<{ lat: number; lon: number }> { return { lat: 31.55, lon: 74.34 }; }
+  /** Older days: the same kind of weather the simulated world makes, a little duller every third day. */
+  async past(_lat: number, _lon: number, from: string, to: string): Promise<HourForecast[]> {
+    const out: HourForecast[] = [], a = Date.parse(`${from}T00:00:00Z`) / 1000, b = Date.parse(`${to}T00:00:00Z`) / 1000 + 86400;
+    for (let t = a; t < b; t += 3600) { const h = new Date(t * 1000).getUTCHours(), day = Math.floor(t / 86400), dull = day % 3 === 0; out.push({ time: t, radiationWm2: h >= 7 && h <= 17 ? (dull ? 180 : 520) * Math.sin(((h - 6.5) / 11) * Math.PI) : 0, cloudPct: dull ? 85 : 15, tempC: 12 + (h >= 10 && h <= 17 ? 8 : 0), code: dull && h >= 14 && h <= 16 ? 61 : dull ? 3 : 0 }); }
+    return out;
+  }
 }

@@ -43,7 +43,7 @@ test('headline: on WAPDA follows the stretch back over midnight and gives the re
   const p = composePlan({ ...base, settings: settings(), now: n('2026-12-25 03:00:00'),
     today: series('2026-12-25', 0, 3, () => [0, 400, 20, false]), yesterday: series('2026-12-24', 0, 24, (h) => [0, 400, h >= 22 ? 20 : 60, h < 22]) });
   assert.equal(p.hero.state, 'wapda');
-  assert.equal(p.hero.title, 'On WAPDA since 10 pm');
+  assert.equal(p.hero.title, 'On WAPDA since yesterday, 10 pm');
   assert.match(p.hero.body, /down to 20%\. The sun should take over around/);
   assert.ok(p.actions.some((a) => a.title === 'WAPDA carries the house' && a.when.startsWith('Until')));
   assert.ok(!p.actions.some((a) => a.title === 'WAPDA takes over' && a.when.includes('3 am to')), 'not "takes over" when already on it');

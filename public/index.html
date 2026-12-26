@@ -54,6 +54,7 @@
   <section class="tab" id="tab-days" hidden>
     <div class="seg" data-group="days" role="tablist"><button type="button" role="tab" data-sub="week">Week</button><button type="button" role="tab" data-sub="day">Day</button><button type="button" role="tab" data-sub="usage">Usage</button><button type="button" role="tab" data-sub="records">All time</button></div>
     <div class="sub" data-group="days" data-sub="week">
+      <div class="daynav"><button type="button" class="step" id="week-prev" aria-label="Week before">&#8249;</button><h2 id="week-name"></h2><button type="button" class="step" id="week-next" aria-label="Week after">&#8250;</button></div>
       <section class="lead" id="week-sum"><h2 id="week-title"></h2><p id="week-body"></p></section>
       <section><h2>Day by day</h2><p class="about" id="week-about">Each bar is what the house used. Red stripes are the part that came from WAPDA. Tap a day to open it.</p><div class="week" id="week" role="group" aria-label="Choose a day"></div></section>
       <section id="review-block"><h2>How the week went</h2><div id="review"></div></section>

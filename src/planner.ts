@@ -528,6 +528,10 @@ export interface SimHour {
   /** Solar nothing can use (battery full, load covered), W. */
   spareW: number;
   cloudPct: number;
+  /** The sky that hour: sun height in degrees, the weather, the temperature. */
+  alt?: number;
+  sky?: string | null;
+  tempC?: number | null;
 }
 
 export function simulate(now: Naive, socNow: number, fc: HourForecast[], profile: number[], calib: number, s: EnergySettings, hours: number, rule: ReturnRule | null = null): SimHour[] {

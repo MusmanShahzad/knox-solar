@@ -1,5 +1,5 @@
 // Knox Solar. The same page runs in a browser and inside the Android app. All outside text goes through esc().
-import { clock, timeline, timelineSkeleton, watts } from './chart.js';
+import { clock, moonPhase, skyColor, skyGlyph, skyWords, timeline, timelineSkeleton, watts } from './chart.js';
 import { flowPicture, flowSkeleton, flowWords, icon } from './flow.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,6 +36,7 @@ function setSub(group, name, draw = true) {
   if (group === 'settings') { $('settings-save').hidden = name === 'account'; $('settings').scrollTop = 0; } else if (draw) { scrollTo(0, 0); render(); if (group === 'inverter') renderInverter(); if (group === 'days' && name === 'records') loadRecords(); }
   document.querySelector(`.seg[data-group=${group}] [aria-selected=true]`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
+let otherWeek = null; // an earlier week, when one is open: { from, to, days }
 let inv = null, invError = '', otherDay = null, devices = null, devError = '', alertsLoaded = false;
 
 // Grey shapes where the content will be, while the inverter is being asked.
@@ -139,10 +140,11 @@ function renderNow() {
   const how = plan.learnedFrom ? ` The sun forecast is learned from ${plan.learnedFrom} hours of what your own panels gave.` : plan.forecast.outlook.length ? ' The sun forecast uses a formula until a few sunny days are on record.' : '';
   $('where').textContent = `${!at ? '' : ` The weather is for ${at === 'plant location' ? "your plant's place on the Knox map" : /^-?\d/.test(at) ? 'the location you set' : at}.`}${sky}${how}`;
   if (tab === 'now' && subs.now === 'ahead' && hrs.length) {
-    timeline($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'long' }) })), {
-      startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: say, onHour: (i) => { $('forecast-readout').textContent = nb(say(i)); },
+    const pts = hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'long' }), alt: h.alt, sky: h.sky, tempC: h.tempC, date: h.time.slice(0, 10) }));
+    timeline($('forecast'), pts, {
+      startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('forecast-readout'), pts[i], say(i)),
     });
-    if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Touch the chart and slide to read any hour.';
+    if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Touch the chart and slide: the sun and moon follow your finger.';
   }
 
   $('use-block').hidden = !l?.flow;
@@ -230,16 +232,32 @@ function panelVerdict(r) {
   else if (!summer) { title = 'Too early to judge the panels'; body = `Their best so far is ${watts(r.peak[1])}, ${Math.round(share * 100)}% of the ${kw} kW installed, but the record has no summer month yet. Winter sun is weak, so this says little.`; }
   else if (share >= 0.7) { good = true; title = 'The panels are doing well'; body = `At their best they gave ${watts(r.peak[1])}, ${Math.round(share * 100)}% of the ${kw} kW installed. Healthy panels reach 70 to 90% on a clear summer day.`; }
   else if (share >= 0.55) { title = 'The panels are a little under what they should give'; body = `Their best was ${watts(r.peak[1])}, ${Math.round(share * 100)}% of the ${kw} kW installed. That can be dust, heat or some shade. Wash them and compare a clear day.`; }
-  else { good = false; title = 'The panels give much less than their size'; body = `Their best ever was ${watts(r.peak[1])}, only ${Math.round(share * 100)}% of the ${kw} kW installed. Either the inverter holds them back (a full battery and a small load leave the sun nowhere to go) or something is wrong: a string not connected, shade, or a fault. Test it: on a clear noon, with the battery below 80%, run heavy appliances and watch the Sun number. If it stays low, have the installer check both strings.`; }
+  else { title = 'The panels have never been asked for their full power'; body = `Their best ever was ${watts(r.peak[1])}, ${Math.round(share * 100)}% of the ${kw} kW installed. Most often that is the inverter holding them back: with a full battery and a small load the sun has nowhere to go. It can also be a string not connected, shade, or a fault. To tell which: on a clear noon, with the battery below 80%, run heavy appliances and watch the Sun number. If it stays low, have the installer check both strings.`; }
   el.className = `verdict${good === true ? ' good' : good === false ? ' bad' : ''}`;
   el.innerHTML = `<h2>${esc(title)}</h2><p>${esc(nb(body))}</p>`;
 }
+
+// What the chosen hour says: a small picture of its sky, the hour and weather, then the numbers.
+function readout(el, h, line) {
+  const at = line.indexOf(': '), when = line.slice(0, at), rest = line.slice(at + 2), sky = skyWords(h);
+  el.innerHTML = `${h.alt == null ? '' : `<svg viewBox="-19 -19 38 38" aria-hidden="true"><rect x="-19" y="-19" width="38" height="38" fill="${skyColor(h.alt, h.sky)}"/>${skyGlyph(h.sky, h.alt <= 0, h.date ? moonPhase(h.date) : 0.5)}</svg>`}<span><b>${esc(nb(`${when}${sky ? `, ${sky}` : ''}`))}</b><span>${esc(nb(rest.charAt(0).toUpperCase() + rest.slice(1)))}</span></span>`;
+}
+// The weather of a whole day as one small picture.
+const dayKind = (w) => (!w ? null : /thunder/i.test(w.sky) ? 'storm' : /snow/i.test(w.sky) ? 'snow' : /rain/i.test(w.sky) ? 'rain' : /^fog/i.test(w.sky) ? 'fog' : /^cloudy/i.test(w.sky) ? 'cloudy' : /partly/i.test(w.sky) ? 'partly' : 'clear');
+const dayIcon = (w) => `<svg class="wxi${w ? '' : ' none'}" viewBox="-14 -14 28 28" aria-hidden="true">${w ? skyGlyph(dayKind(w), false).replace('class="g-sun"', 'class="g-sun plain"') : ''}</svg>`;
 
 // A day's weather on one line.
 const weatherLine = (w) => (w ? `${w.sky.toLowerCase()}, ${w.tMax}° / ${w.tMin}°${w.rainPct >= 20 ? `, rain ${w.rainPct}%` : ''}` : '');
 
 // Days
 function daysHeadline() {
+  if (otherWeek) {
+    const w = otherWeek.days, grid = w.reduce((a, d) => a + d.gridKwh, 0), sun = w.reduce((a, d) => a + d.solarKwh, 0), used = w.reduce((a, d) => a + d.loadKwh, 0), price = plan.settings.tariffPerKwh;
+    if (!w.some((d) => d.samples)) return { title: 'No readings that week', body: 'The inverter kept nothing from these days.' };
+    const body = `The panels made ${sun.toFixed(0)} kWh and the house used ${used.toFixed(0)} kWh.`;
+    if (plan.system && !plan.system.battery) return { title: `${sun.toFixed(0)} kWh from the sun that week`, body: '' };
+    return { title: grid < 0.05 ? 'No WAPDA that week' : price > 0 ? `WAPDA cost ${rs(grid * price)} that week` : `${grid.toFixed(0)} units from WAPDA that week`, body };
+  }
   const m = plan.money, kwh = plan.days.reduce((a, d) => a + d.gridKwh, 0);
   if (!plan.days.some((d) => d.samples)) return { title: 'No history yet', body: 'Days appear here once the inverter has reported for a while.' };
   if (plan.system && !plan.system.battery) return { title: `${plan.days.reduce((a, d) => a + d.solarKwh, 0).toFixed(0)} kWh from the sun in 7 days`, body: m ? `Worth about ${rs(plan.days.reduce((a, d) => a + d.solarKwh, 0) * m.tariffPerKwh)} at your WAPDA price.` : '' };
@@ -249,21 +267,25 @@ function daysHeadline() {
 }
 function guessName(g) { const p = g.split(' / '); return p.length > 1 ? `${p.slice(0, -1).join(', ')} or ${p[p.length - 1]}` : g; }
 function renderDays() {
-  const days = plan.days, max = Math.max(1, ...days.map((d) => d.loadKwh));
+  const days = plan.days, shown = otherWeek?.days ?? days, max = Math.max(1, ...shown.map((d) => d.loadKwh));
   if (dayIndex === null || dayIndex >= days.length) dayIndex = days.length - 1;
-  $('week').innerHTML = days.map((d, i) => {
+  const short = (d, o) => dateFmt(d, o);
+  $('week-name').textContent = otherWeek ? `${short(otherWeek.from, { day: 'numeric', month: 'short' })} to ${short(otherWeek.to, { day: 'numeric', month: 'short' })}` : 'Last 7 days';
+  $('week-next').disabled = !otherWeek;
+  $('week').innerHTML = shown.map((d, i) => {
     const grid = Math.min(d.gridKwh, d.loadKwh), own = d.loadKwh - grid;
-    return `<button aria-pressed="${!otherDay && i === dayIndex}" data-i="${i}" aria-label="${esc(dayName(d.date))}: used ${d.loadKwh.toFixed(1)} kilowatt hours, ${d.gridKwh.toFixed(1)} from WAPDA">
-      <span class="bar">${grid > 0.05 ? `<i class="grid k-wapda" style="height:${(grid / max) * 100}%"></i>` : ''}<i class="own" style="height:${(own / max) * 100}%"></i></span><span class="day">${dateFmt(d.date, { weekday: 'short' })}</span></button>`;
+    return `<button aria-pressed="${otherWeek ? otherDay?.date === d.date : !otherDay && i === dayIndex}" data-i="${i}" data-date="${d.date}" aria-label="${esc(otherWeek ? dateFmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' }) : dayName(d.date))}${d.weather ? `, ${esc(d.weather.sky.toLowerCase())}` : ''}: used ${d.loadKwh.toFixed(1)} kilowatt hours, ${d.gridKwh.toFixed(1)} from WAPDA">
+      ${dayIcon(d.weather)}<span class="bar">${grid > 0.05 ? `<i class="grid k-wapda" style="height:${(grid / max) * 100}%"></i>` : ''}<i class="own" style="height:${(own / max) * 100}%"></i></span><span class="day">${dateFmt(d.date, { weekday: 'short' })}</span></button>`;
   }).join('');
   $('week').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    if (otherWeek) { setSub('days', 'day'); return openDay(b.dataset.date); }
     dayIndex = +b.dataset.i; otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked; setSub('days', 'day');
   }));
 
   const wk = daysHeadline(); $('week-title').textContent = nb(wk.title); $('week-body').textContent = nb(wk.body);
   const group = (name, cls, list) => (list.length ? `<h3>${name}</h3><ul class="review ${cls}">${list.map((r) => `<li><i></i><div><b>${esc(nb(r.title))}</b><p>${esc(nb(r.body))}</p></div></li>`).join('')}</ul>` : '');
   const rev = plan.review ?? [];
-  $('review-block').hidden = !rev.length;
+  $('review-block').hidden = !rev.length || !!otherWeek;
   $('review').innerHTML = group('Needs attention', 'bad', rev.filter((r) => !r.good)) + group('Going well', 'good', rev.filter((r) => r.good));
 
   $('day-pick').max = plan.generatedAt.slice(0, 10);
@@ -281,8 +303,9 @@ function renderDays() {
   $('day-prev').disabled = false; $('day-next').disabled = d.date >= plan.generatedAt.slice(0, 10);
   if (has && tab === 'days' && subs.days === 'day') {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
-    timeline($('day-chart'), d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples })), { floorPct: plan.settings.batteryFloorPct, describe: say, onHour: (i) => { $('day-readout').textContent = nb(say(i)); } });
-    if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide to read any hour.';
+    const pts = d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples, alt: h.alt, sky: h.sky, tempC: h.tempC, date: d.date }));
+    timeline($('day-chart'), pts, { floorPct: plan.settings.batteryFloorPct, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('day-readout'), pts[i], say(i)) });
+    if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide: the sun and moon follow your finger.';
   }
   $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'It did not run at all.' : 'No readings.'}</li>`;
   const lasted = (m) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} min`);
@@ -290,6 +313,21 @@ function renderDays() {
   $('day-outages').innerHTML = (d.outages ?? []).length ? d.outages.map((c) => `<li><time><b>${hm(c.start)}</b>${c.ongoing && !otherDay && d === days[days.length - 1] ? 'still off' : `to ${hm(c.end)}`}</time><div><h3>${lasted(c.minutes)} without WAPDA</h3><p>${nb(`${c.battStart != null && c.battEnd != null ? `The battery went from ${Math.round(c.battStart)}% to ${Math.round(c.battEnd)}%` : 'The battery carried the house'}${c.kwh >= 0.05 ? `, giving ${c.kwh.toFixed(1)} kWh` : ''}.`)}</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'WAPDA did not go off.' : 'No readings.'}</li>`;
   $('day-loads').innerHTML = d.loads.length ? d.loads.map((e) => `<li><h3>${esc(guessName(e.guess))}</h3><span class="kwh">${e.kwh.toFixed(1)} kWh</span><p>${nb(`${watts(e.watts)} from ${hm(e.start)} ${e.ongoing ? 'and still running' : `to ${hm(e.end)}`}`)}. ${e.onGridPct >= 95 ? 'All on WAPDA.' : e.onGridPct >= 5 ? `${e.onGridPct}% on WAPDA.` : 'No WAPDA.'}</p></li>`).join('') + '<li class="none" style="display:block">Names are guesses from the size and length of each load.</li>' : `<li class="none" style="display:block">${has ? 'No big loads.' : 'No readings.'}</li>`;
 }
+
+// Earlier weeks, a week at a time.
+async function stepWeek(by) {
+  if (!plan) return;
+  const today = plan.generatedAt.slice(0, 10), end = new Date(noon(otherWeek?.to ?? today)); end.setUTCDate(end.getUTCDate() + by * 7);
+  const to = end.toISOString().slice(0, 10);
+  if (to >= today) { otherWeek = null; return renderDays(); }
+  $('week-title').innerHTML = sk('70%', 24); $('week-body').innerHTML = sk('90%'); $('week').innerHTML = [70, 110, 85, 140, 60, 120, 95].map((h) => sk('auto', h)).join('');
+  $('week-prev').disabled = $('week-next').disabled = true;
+  try { otherWeek = await api(`/api/week?end=${to}`, { timeout: 90000 }); arrive(); } catch (err) { if (err instanceof SignedOut) return signedOut(err.message); $('week-prev').disabled = false; renderDays(); $('week-body').textContent = err.message; return; }
+  $('week-prev').disabled = false;
+  renderDays();
+}
+$('week-prev').addEventListener('click', () => stepWeek(-1));
+$('week-next').addEventListener('click', () => stepWeek(1));
 
 async function openDay(date) {
   skeletonDay();
@@ -514,7 +552,7 @@ async function switchTo(key) {
     devError = err.message; devices = null; renderDevices(); return renderSwitcher();
   }
   // Everything on screen belongs to the other inverter: start again.
-  plan = null; inv = null; devices = null; otherDay = null; dayIndex = null; store.set('plan', null); store.set('inv', null);
+  plan = null; inv = null; devices = null; otherDay = null; otherWeek = null; dayIndex = null; store.set('plan', null); store.set('inv', null);
   if ($('devs').open) $('devs').close();
   render(); renderInverter(); feedWidget();
   await Promise.all([load(true), loadInverter(), loadDevices()]);
@@ -854,7 +892,7 @@ async function forgetPhone() {
 
 // Signing in
 function signedOut(message = '') {
-  session = ''; plan = null; alerts = []; chat = []; trouble = null; dayIndex = null; inv = null; invError = ''; otherDay = null; devices = null; devError = ''; alertsLoaded = false;
+  session = ''; plan = null; alerts = []; chat = []; trouble = null; dayIndex = null; inv = null; invError = ''; otherDay = null; otherWeek = null; devices = null; devError = ''; alertsLoaded = false;
   Object.assign(push, { server: null, phone: null, error: '', checked: false });
   for (const k of ['session', 'plan', 'inv', 'lastAlertId', 'tab']) store.set(k, null);
   $('msgs').textContent = ''; $('suggest').hidden = false;

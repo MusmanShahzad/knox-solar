@@ -404,3 +404,31 @@ body.touring{overflow:hidden}
 .verdict.good{border-color:var(--tank)}
 .verdict.bad{border-color:var(--brick);border-width:2px}
 .verdict p{margin:6px 0 0}
+
+/* The sky strip in the charts */
+.chart .star{fill:#fff;opacity:.75}
+.chart .arc{fill:none;stroke:#fff;stroke-width:1.5;stroke-dasharray:1 5;stroke-linecap:round;opacity:.8}
+.chart .edge{font-size:10.5px;font-weight:600;fill:#fff;paint-order:stroke;stroke:rgba(19,30,74,.35);stroke-width:2.5px}
+.chart .halo{fill:#fff;opacity:.2}
+.g-sun circle{fill:#F5A800;stroke:#fff;stroke-width:1.2}
+.g-sun path{stroke:#F5A800;stroke-width:1.9;stroke-linecap:round;fill:none}
+.g-moon .lit{fill:#FBF3D0}.g-moon .dark{fill:#27325F}.g-moon .rim{fill:none;stroke:#FBF3D0;stroke-width:1}
+.g-cloud{fill:#fff}.g-cloud.wet{fill:#E3E9EF}.g-cloud.heavy{fill:#C5CED8}
+.at-night .g-cloud{fill:#B9C2D6}
+.g-rain{stroke:#2F7FD1;stroke-width:1.9;stroke-linecap:round;fill:none}
+.at-night .g-rain,.body .g-rain{stroke:#5BA8F0}
+.g-bolt{fill:#F5A800;stroke:#fff;stroke-width:.6}
+.g-snow circle{fill:#fff}
+.g-fog{stroke:#fff;stroke-width:1.8;stroke-linecap:round;fill:none;opacity:.9}
+.chart .body{transition:transform .18s ease-out}
+@media (prefers-reduced-motion:reduce){.chart .body{transition:none}}
+/* What the chosen hour says */
+.readout{display:flex;gap:10px;align-items:center;min-height:46px}
+.readout svg{flex:none;width:38px;height:38px;border-radius:10px}
+.readout b{display:block}
+.readout span{display:block}
+/* Weather over each day's bar */
+.week button .wxi{display:block;width:22px;height:22px;margin:0 auto 3px}
+.week button .wxi.none{visibility:hidden}
+.g-sun.plain circle{stroke:none}
+.week .g-cloud{fill:#AEBBC9}.week .g-cloud.wet{fill:#93A3B5}

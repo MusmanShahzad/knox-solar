@@ -100,7 +100,12 @@ export function createHandler(d: AppDeps) {
         case 'GET /api/day': {
           const date = url.searchParams.get('date') ?? '', today = dateStr(u.now());
           if (!/^20\d\d-\d\d-\d\d$/.test(date) || date > today) return send(400, { error: 'Choose a day in the past.' });
-          return send(200, dayDetail(await u.inverter.history(date), u.settings, date));
+          return send(200, await u.plans.day(date));
+        }
+        case 'GET /api/week': {
+          const end = url.searchParams.get('end') ?? '', today = dateStr(u.now());
+          if (!/^20\d\d-\d\d-\d\d$/.test(end) || end > today) return send(400, { error: 'Choose a week in the past.' });
+          return send(200, await u.plans.week(end));
         }
         case 'GET /api/inverter': {
           const [live, device, faults, controls] = await Promise.all([u.inverter.live(), u.inverter.device(), u.inverter.faults().catch(() => null), u.inverter.controls().catch(() => null)]);
