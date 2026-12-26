@@ -13,7 +13,7 @@ let gradle = readFileSync(gradlePath, 'utf8');
 if (!gradle.includes('firebase-messaging')) {
   gradle = gradle.replace("    implementation project(':capacitor-android')\n", "    implementation project(':capacitor-android')\n    implementation 'com.google.firebase:firebase-messaging:25.0.1'\n    implementation 'androidx.work:work-runtime:2.10.5'\n    testImplementation 'org.robolectric:robolectric:4.16'\n    testImplementation 'androidx.test:core:1.7.0'\n");
 }
-gradle = gradle.replace(/versionCode \d+/, 'versionCode 23').replace(/versionName "[^"]*"/, 'versionName "4.18"');
+gradle = gradle.replace(/versionCode \d+/, 'versionCode 24').replace(/versionName "[^"]*"/, 'versionName "4.19"');
 if (!gradle.includes('includeAndroidResources')) gradle = gradle.replace('    buildTypes {', '    testOptions { unitTests { includeAndroidResources = true } }\n    buildTypes {');
 // Release signing comes from the environment, never from the repository.
 if (!gradle.includes('KEYSTORE_FILE')) gradle = gradle.replace('    buildTypes {\n        release {', `    signingConfigs {

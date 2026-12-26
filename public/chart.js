@@ -77,7 +77,7 @@ export function timeline(el, hours, opts = {}) {
   if (!W || !n) return;
   const id = `c${++uid}`, bw = W / n, x = (i) => +(i * bw).toFixed(1), f1 = (v) => +v.toFixed(1);
   const hasSky = hours.every((h) => typeof h.alt === 'number'), hasBatt = hours.some((h) => !h.none && h.battPct != null);
-  const p0 = 52, p1 = p0 + 140, r0 = p1 + 8, rh = 26, b0 = r0 + rh + 26, b1 = b0 + 32, foot = hasBatt ? b1 : r0 + rh, H = foot + 28;
+  const p0 = 50, p1 = p0 + 140, r0 = p1 + 8, rh = 26, b0 = r0 + rh + 26, b1 = b0 + 32, foot = hasBatt ? b1 : r0 + rh, H = foot + 28;
   const src = hours.map((h) => (h.none ? null : h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt'));
   const runs = [];
   src.forEach((k, i) => { const last = runs[runs.length - 1]; if (last && last.k === k) last.b = i; else runs.push({ k, a: i, b: i }); });
@@ -108,60 +108,28 @@ export function timeline(el, hours, opts = {}) {
     hill += `<path class="f-sun" fill="url(#${id}y)" d="${area(sun)}"/>`;
     lines += `<path class="f-wapda" clip-path="url(#${id}w)" d="${area(use)}"/><path class="sunline" d="M${sun[0]}${curve(sun)}"/><path class="use" d="M${use[0]}${curve(use)}"/>`;
   }
-  s += `${under}${hill}${lines}<path class="base" d="M0,${p1}H${W}"/>`;
-
-  // Words on the picture. Each asks for room first, so nothing is written over anything else.
-  const boxes = [];
-  const room = (cx, cy, w, h) => {
-    const bx = [cx - w / 2, cy - h / 2, w, h];
-    if (bx[0] < -1 || bx[0] + w > W + 1 || bx[1] < 28) return false;
-    if (boxes.some((q) => bx[0] < q[0] + q[2] + 4 && q[0] < bx[0] + w + 4 && bx[1] < q[1] + q[3] + 2 && q[1] < bx[1] + h + 2)) return false;
-    boxes.push(bx);
-    return true;
-  };
-  const live = hours.map((h, i) => (h.none ? -1 : i)).filter((i) => i >= 0);
-  const topY = (i) => Math.min(ya(hours[i].pvW), ya(hours[i].loadW));
-  // A point on the curve: a small picture of the sky and how warm it is. The sun's best also says how much it gives.
-  const nodes = [];
-  const node = (...v) => nodes.push(v);
-  const label = (px, py, cls, line1, h, night = false) => {
-    const temp = h && h.tempC != null ? `${h.tempC}°` : '', pic = h && h.sky ? `<g transform="scale(.7)">${skyGlyph(h.sky, night)}</g>` : '';
-    if (!line1 && !temp && !pic) return;
-    const w2 = temp.length * 7 + (pic ? 20 : 0), w = Math.max(line1.length * 7, w2), hgt = (line1 ? 15 : 0) + (w2 ? 17 : 0);
-    const cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, px)), cy = py - 11 - hgt / 2;
-    if (!room(cx, cy, w, hgt)) return;
-    let y = cy - hgt / 2;
-    if (line1) { s += `<text class="nl ${cls}" x="${f1(cx)}" y="${f1(y + 11.5)}" text-anchor="middle">${line1}</text>`; y += 15; }
-    if (w2) s += `${pic ? `<g transform="translate(${f1(cx - w2 / 2 + 8)} ${f1(y + 8.5)})">${pic}</g>` : ''}<text class="nl2" x="${f1(cx + (pic ? 10 : 0))}" y="${f1(y + 13)}" text-anchor="middle">${temp}</text>`;
-  };
-  if (live.length) {
-    const lit = (i) => (hasSky ? hours[i].alt > 0 : hours[i].pvW > 15);
-    // The best of the sun in each stretch of daylight.
-    let day = [];
-    const best = () => { const v = day.filter((i) => !hours[i].none); if (v.length) { const i = v.reduce((a, k) => (hours[k].pvW > hours[a].pvW ? k : a)); if (hours[i].pvW > 150 && !(opts.now && i < 2)) node(x(i + 0.5), ya(hours[i].pvW), 'n-sun', '', hasSky ? hours[i] : null); } day = []; }; // the present hour is in the numbers below
-    hours.forEach((_, i) => { if (lit(i)) day.push(i); else best(); });
-    best();
-    if (hasSky) {
-      // Sunrise and sunset, where the sun crosses the horizon.
-      for (let i = 1; i < n; i++) {
-        const a = hours[i - 1].alt + 0.8, b = hours[i].alt + 0.8;
-        if ((a < 0) === (b < 0) || hours[i - 1].none || hours[i].none) continue;
-        const t = a / (a - b), near = hours[b > 0 ? i : i - 1]; // the daylight side of the crossing
-        const yy = Math.min(ya(hours[i - 1].pvW + (hours[i].pvW - hours[i - 1].pvW) * t), ya(hours[i - 1].loadW + (hours[i].loadW - hours[i - 1].loadW) * t));
-        node(x(i - 0.5 + t), yy, 'n-edge', '', { ...near, sky: near.sky ?? 'clear' }, false);
+  // While the sun is up, each hour's box above the curves wears the colour of its sky, and the sun's path runs through them.
+  const up = Math.max(25, ...hours.map((h) => h.alt ?? 0)), sunY = (alt) => f1(p1 - 4 - (Math.max(0, alt) / up) * (p1 - p0 - 18));
+  let sky = '', arcs = '', row = '';
+  if (hasSky) {
+    const lit = [];
+    hours.forEach((h, i) => { if (h.alt <= 0) return; sky += `<rect class="skybox" x="${f1(x(i) + 0.75)}" y="${p0}" width="${f1(bw - 1.5)}" height="${p1 - p0}" rx="3" fill="${skyColor(Math.max(h.alt, 15), h.sky)}"/>`; const last = lit[lit.length - 1]; if (last && last[1] === i - 1) last[1] = i; else lit.push([i, i]); });
+    const worst = ['storm', 'snow', 'rain', 'fog', 'cloudy', 'partly', 'clear'];
+    for (const [i0, i1] of lit) {
+      const pts = Array.from({ length: i1 - i0 + 1 }, (_, k) => [x(i0 + k + 0.5), sunY(hours[i0 + k].alt)]);
+      if (pts.length > 1) arcs += `<path class="arc" d="M${pts[0]}${curve(pts)}"/>`;
+      // Along the top: how warm, and the sky, a few times through the day. The worst weather of each part is the one shown.
+      const width = (i1 - i0 + 1) * bw, parts = Math.floor(width / 40);
+      for (let k = 0; k < parts; k++) {
+        const a = i0 + Math.floor(((i1 - i0 + 1) * k) / parts), b = i0 + Math.floor(((i1 - i0 + 1) * (k + 1)) / parts) - 1, m = Math.round((a + b) / 2), h = hours[m];
+        const kinds = hours.slice(a, b + 1).map((q) => q.sky).filter(Boolean), kind = worst.find((w) => kinds.includes(w)) ?? null, cx = Math.min(W - 14, Math.max(14, x(m + 0.5)));
+        if (kind) row += `<g transform="translate(${f1(cx)} 14) scale(.72)">${skyGlyph(kind, false)}</g>`;
+        if (h.tempC != null) row += `<text class="temp" x="${f1(cx)}" y="${kind ? 40 : 30}" text-anchor="middle">${h.tempC}°</text>`;
       }
     }
-    // The night, with its moon, where there is a long enough one.
-    if (hasSky) {
-      let dark = [];
-      const moon = () => { if (dark.length >= 5) { const i = dark[Math.floor(dark.length / 2)]; if (!hours[i].none) node(x(i + 0.5), topY(i), 'n-night', '', { ...hours[i], sky: hours[i].sky ?? 'clear' }, true); } dark = []; };
-      hours.forEach((h, i) => { if (h.alt <= -6) dark.push(i); else moon(); });
-      moon();
-    }
-    // The points first, so no word is written over one; then their words, the sun's best before the rest.
-    for (const [px, py, cls] of nodes) { s += `<circle class="node ${cls}" cx="${f1(px)}" cy="${f1(py)}" r="4.5"/>`; boxes.push([px - 6, py - 6, 12, 12]); }
-    for (const v of nodes) label(...v);
   }
+  s += `${sky}${under}${hill}${lines}${arcs}<path class="base" d="M0,${p1}H${W}"/><g class="toprow">${row}</g>`;
+  const live = hours.map((h, i) => (h.none ? -1 : i)).filter((i) => i >= 0);
 
   // The ribbon names the colours: what runs the house, hour by hour.
   s += `<rect class="empty" x="0.75" y="${r0 + 0.75}" width="${W - 1.5}" height="${rh - 1.5}" rx="8"/><g clip-path="url(#${id}r)">`;
@@ -223,7 +191,7 @@ export function timeline(el, hours, opts = {}) {
   if (!opts.now && hours[0].hour === 0) tick(0, '12 am', false);
 
   // The chosen hour: a line through every row, with a handle on the bar to drag.
-  s += `<g class="pickline"><line class="cursor" y1="${hasSky ? 26 : p0 - 8}" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/><circle class="pd pd-sun" r="5"/><circle class="pd pd-use" r="5"/></g><g class="body" visibility="hidden"></g></svg>`;
+  s += `<g class="pickline"><line class="cursor" y1="${p0 - 4}" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/><circle class="pd pd-sun" r="5"/><circle class="pd pd-use" r="5"/></g><g class="body" visibility="hidden"></g></svg>`;
   const keep = el.querySelector('input')?.value;
   el.innerHTML = `${s}<input type="range" min="0" max="${n - 1}" step="1" value="0" aria-label="Choose an hour">`;
   el.style.setProperty('--bw', `${bw}px`);
@@ -237,8 +205,9 @@ export function timeline(el, hours, opts = {}) {
     dots[1].setAttribute('visibility', h.none ? 'hidden' : 'visible'); dots[1].setAttribute('cy', ya(h.loadW ?? 0));
     if (!hasSky || h.none) { body.setAttribute('visibility', 'hidden'); return; }
     body.setAttribute('visibility', 'visible');
-    body.setAttribute('transform', `translate(${f1(Math.min(W - 14, Math.max(14, x(i + 0.5))))} 14)`);
-    body.innerHTML = `<circle class="halo" r="13"/><g transform="scale(.9)">${skyGlyph(h.sky, h.alt <= 0)}</g>`;
+    // By day the sun stands at its real height; at night a moon keeps the top of the line.
+    body.setAttribute('transform', `translate(${f1(Math.min(W - 13, Math.max(13, x(i + 0.5))))} ${h.alt > 0 ? sunY(h.alt) : p0 + 15})`);
+    body.innerHTML = `<circle class="halo" r="12"/><g transform="scale(.85)">${skyGlyph('clear', h.alt <= 0)}</g>`;
   };
   const show = (i) => {
     stand(i);

@@ -516,3 +516,11 @@ body.touring{overflow:hidden}
 .rd-nums div{min-width:0;padding-inline:8px}
 .rd-nums dt{min-width:0;flex-wrap:wrap;gap:4px 5px}
 .rd-nums dd{overflow-wrap:anywhere}
+
+/* The sky above the curves, hour by hour, while the sun is up */
+.chart .skybox{opacity:.42}
+.chart .arc{fill:none;stroke:#fff;stroke-width:1.75;stroke-dasharray:1 5;stroke-linecap:round;opacity:.95}
+.chart .temp{font-size:12.5px;font-weight:700;fill:var(--ink)}
+.chart .toprow .g-cloud{fill:#AEBBC9}.chart .toprow .g-cloud.wet{fill:#8FA0B3}
+.chart .halo{opacity:.95}
+@media (prefers-color-scheme:dark){.chart .skybox{opacity:.5}.chart .arc{opacity:.8}}
