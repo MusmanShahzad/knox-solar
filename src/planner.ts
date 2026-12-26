@@ -4,7 +4,7 @@
  * "you're overdoing it", "run the geyser 11:00–14:00") is computed here from
  * inverter samples + a weather forecast, so it can be unit tested.
  */
-import { Naive, dateStr, floorHour, fmtSlot, hhmm, hourOf, minuteOf } from './naive.js';
+import { Naive, dateStr, floorHour, fmtSlot, hhmm, hourOf, minuteOf, startOfDay } from './naive.js';
 
 // ── Tunables ────────────────────────────────────────────────────────
 const MAX_GAP_S = 900; // longest gap still treated as continuous data
@@ -129,11 +129,24 @@ export const gridOf = (s: Sample): number => {
   return s.loadW + (filling > 60 ? filling : 0);
 };
 
-/** Hours each sample "owns": until the next sample, capped. */
+/**
+ * The longest silence still treated as continuous data. Most loggers report every five minutes; one that reports every
+ * half hour is not full of holes, so the limit follows the data's own rhythm.
+ */
+export function gapCap(samples: Sample[]): number {
+  const gaps: number[] = [], t = samples.map((s) => s.ts).sort((a, b) => a - b); // by time, whatever order they came in
+  for (let i = 1; i < t.length; i++) { const g = t[i] - t[i - 1]; if (g > 0) gaps.push(g); }
+  if (gaps.length < 3) return MAX_GAP_S;
+  gaps.sort((a, b) => a - b);
+  return Math.min(5400, Math.max(MAX_GAP_S, 3 * gaps[Math.floor(gaps.length / 2)]));
+}
+
+/** Hours each sample "owns": until the next sample, capped, and never past the end of its own day. */
 export function durationsH(samples: Sample[]): number[] {
+  const cap = gapCap(samples), step = Math.min(cap, Math.max(DEFAULT_STEP_S, cap / 3));
   return samples.map((s, i) => {
-    const secs = i + 1 < samples.length ? samples[i + 1].ts - s.ts : DEFAULT_STEP_S;
-    return Math.min(Math.max(secs, 0), MAX_GAP_S) / 3600;
+    const secs = i + 1 < samples.length ? samples[i + 1].ts - s.ts : step;
+    return Math.min(Math.max(secs, 0), cap, startOfDay(s.ts) + 86400 - s.ts) / 3600;
   });
 }
 
@@ -198,12 +211,13 @@ function classifySpan(avgPv: number, battStart: number | null, battAvg: number |
 
 /** Contiguous runs where `pred` is true, not bridging data gaps. */
 function runs(samples: Sample[], pred: (s: Sample) => boolean): Array<[number, number]> {
+  const cap = gapCap(samples);
   const out: Array<[number, number]> = [];
   let i = 0;
   while (i < samples.length) {
     if (!pred(samples[i])) { i++; continue; }
     const start = i;
-    while (i + 1 < samples.length && pred(samples[i + 1]) && samples[i + 1].ts - samples[i].ts <= MAX_GAP_S) i++;
+    while (i + 1 < samples.length && pred(samples[i + 1]) && samples[i + 1].ts - samples[i].ts <= cap) i++;
     out.push([start, i]);
     i++;
   }
@@ -230,9 +244,15 @@ export function analyzeDay(samples: Sample[], s: EnergySettings, date: string): 
       bmax = bmax === null ? p.battPct : Math.max(bmax, p.battPct);
     }
     const h = hourOf(p.ts);
-    hLoad[h] += p.loadW * d; hPv[h] += p.pvW * d;
-    if (!p.onBattery) hGrid[h] += d;
-    hTime[h] += d; hN[h]++;
+    // A reading that runs past the end of its hour is shared out, so no hour holds more than sixty minutes.
+    for (let left = d * 3600, at = p.ts; left > 0.5;) {
+      const k = hourOf(at), part = Math.min(left, 3600 - (at % 3600)) / 3600;
+      hLoad[k] += p.loadW * part; hPv[k] += p.pvW * part;
+      if (!p.onBattery) hGrid[k] += part;
+      hTime[k] += part;
+      left -= part * 3600; at += part * 3600;
+    }
+    hN[h]++;
     if (p.battPct !== null) hBatt[h] = p.battPct; // level at the end of the hour
   });
 
@@ -718,9 +738,12 @@ export function assess(latest: Sample | null, sim: SimHour[], s: EnergySettings,
     if (f) ({ status, headline, overBy } = f);
   } else {
     const deficit = p.loadW - p.pvW;
-    if (usableWh <= 0) {
+    if (usableWh <= 0 && s.batteryKwh > 0 && soc !== null) {
       status = 'critical';
       headline = 'Battery is at its reserve limit. WAPDA will take over any moment.';
+    } else if (usableWh <= 0) {
+      // Size or level not known: nothing can be said about how long it lasts.
+      headline = soc === null ? 'On battery. The inverter does not report its level.' : `On battery, ${Math.round(soc)}% left.`;
     } else {
       runway = r1(usableWh / deficit);
       const f = firstGrid ? forecastShortfall(sim, firstGrid, s, soc, now, 'Overdoing it', trimW) : null;

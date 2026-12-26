@@ -18,7 +18,7 @@ test('WAPDA feeding the house for 10+ minutes alerts with the reason', () => {
   const c = evaluateAlerts(planAt('2026-12-25 13:00:00', day), n('2026-12-25 13:00:00')).find((x) => x.key.startsWith('wapda-now'));
   assert.ok(c);
   assert.match(c!.text, /SBU/);
-  assert.equal(c!.key, 'wapda-now:battery_full_on_grid');
+  assert.equal(c!.key, 'wapda-now:2026-12-25 12:00', 'one key for the stretch, so it is said once');
 });
 
 test('overdoing escalates to critical and carries the plan headline', () => {

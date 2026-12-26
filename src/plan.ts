@@ -225,8 +225,11 @@ export function composePlan(i: PlanInputs): Plan {
     learned = learnYield(days, i.forecast, i.now);
     const fc = learned.overall !== null ? applyLearned(i.forecast, learned, s) : i.forecast;
     calib = learned.overall !== null ? 1 : calibrate(days, i.forecast, s, i.now);
-    sim = simulate(i.now, latest?.battPct ?? 50, fc, profile, calib, s, SIM_HOURS, i.rule ?? null);
-    trimW = trimToAvoidGrid(i.now, latest?.battPct ?? 50, fc, profile, calib, s, sim, i.rule ?? null);
+    // The battery's hours ahead start from its level at the last reading (the headline says so when that reading is old).
+    // With no reading, or an inverter that gives no level, there is nothing to start from, and no level is invented.
+    const level = latest && latest.battPct !== null ? latest.battPct : null;
+    sim = level === null && !latest?.pvOnly ? [] : simulate(i.now, level ?? 50, fc, profile, calib, s, SIM_HOURS, i.rule ?? null);
+    trimW = sim.length ? trimToAvoidGrid(i.now, level ?? 50, fc, profile, calib, s, sim, i.rule ?? null) : null;
     windows = freeSolarWindows(sim);
     outlook = dailyOutlook(fc.filter((f) => f.time >= startOfDay(i.now)), profile, calib, s);
     // "A day like last Friday": the recent day whose sunshine was closest, if one is close.

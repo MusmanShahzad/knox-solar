@@ -54,8 +54,10 @@ export const waitingForVolts = (l: NonNullable<Plan['latest']>) => l.returnV !==
 /** The stretch on WAPDA that is still running, followed back over midnight when it began the day before. */
 export function wapdaSince(today: DayReport, yesterday: DayReport): (GridSpan & { yesterday?: boolean; allDay?: boolean }) | null {
   const span = today.gridSpans[today.gridSpans.length - 1];
-  if (!span) return null;
   const prev = yesterday.gridSpans[yesterday.gridSpans.length - 1];
+  const toMidnight = !!prev && (prev.end >= '23:45' || (prev.end <= '00:10' && (prev.start > prev.end || prev.minutes >= 1000)));
+  // Just after midnight, before the day's first reading: yesterday's stretch is the one still running.
+  if (!span) return today.samples === 0 && toMidnight ? { ...prev, yesterday: true, allDay: prev.start <= '00:10' } : null;
   // Readings come every five minutes, so "from the start of today" and "to the end of yesterday" are within a reading of midnight.
   const early = span.start <= '00:10', late = !!prev && (prev.end >= '23:45' || (prev.end <= '00:10' && (prev.start > prev.end || prev.minutes >= 1000))); // an end just past midnight is written as the next day's first minutes
   return early && late ? { ...span, start: prev.start, minutes: prev.minutes + span.minutes, kwh: prev.kwh + span.kwh, battStart: prev.battStart, yesterday: true, allDay: prev.start <= '00:10' } : span;

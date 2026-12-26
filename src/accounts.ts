@@ -4,7 +4,7 @@ import { explainRefusal } from './controls.js';
 import { AlertCenter, AlertEvent } from './alerts.js';
 import { InverterClient, Records, summarise } from './inverter.js';
 import { MockTransport, MockWeather } from './mock.js';
-import { dateStr, hhmm, nowNaive } from './naive.js';
+import { dateStr, hhmm, hourOf, nowNaive } from './naive.js';
 import { PlanService } from './plan.js';
 import { DEFAULT_SETTINGS, EnergySettings, analyzeDay, sanitizeSettings } from './planner.js';
 import { Device, FcmPush, FirebaseSetup } from './push.js';
@@ -290,7 +290,12 @@ export class Accounts {
     // The inverter's counter starts again each midnight: its last value of a day is that day's total.
     if (p.meter && p.meter.date < today) { (p.metered ??= {})[p.meter.date] = p.meter.kwh; delete p.meter; changed = true; }
     // Only a reading taken today counts for today, and a count that falls has started again from nothing.
-    if (made && made.date === today && made.kwh >= 0 && (!p.meter || made.kwh - p.meter.kwh >= 0.1 || made.kwh < p.meter.kwh - 0.5)) { p.meter = { date: today, kwh: made.kwh }; changed = true; }
+    if (made && made.date === today && made.kwh >= 0) {
+      // The count only rises through a day. A fall in the morning means the first value seen was still yesterday's; a fall
+      // later means the inverter's own clock has already begun tomorrow, and the day's count is the highest one seen.
+      const fell = !!p.meter && made.kwh < p.meter.kwh - 0.5, morning = hourOf(u.now()) < 12;
+      if (!p.meter || made.kwh - p.meter.kwh >= 0.1 || (fell && morning)) { p.meter = { date: today, kwh: made.kwh }; changed = true; }
+    }
     for (const d of Object.keys(p.metered ?? {})) if (d < day(PAST_DAYS + 30)) delete p.metered![d];
     const take = async (d: string): Promise<boolean> => {
       const h = await u.inverter.history(d, false); // read once and not kept: a year of days would fill the memory
@@ -301,10 +306,11 @@ export class Accounts {
     };
     // Forward first: every day since the newest one on record, so a pause in checking leaves no hole. A day with nothing
     // in it is noted, so it is not asked for again at every check.
-    const have = Object.keys(p.days).sort(), newest = have[have.length - 1] ?? day(3), miss = new Set(p.miss ?? []);
-    for (let k = 1; k <= 45 && max > 0; k++) {
+    const have = Object.keys(p.days).sort(), miss = new Set(p.miss ?? []);
+    // Oldest first from the first day on record (six weeks back at most), so a hole is filled before newer days hide it.
+    const from = Math.min(45, have.length ? Math.max(2, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${have[0]}T00:00:00Z`)) / 864e5)) : 2);
+    for (let k = from; k >= 1 && max > 0; k--) {
       const d = day(k);
-      if (d <= newest && k > 2) break;
       if (p.days[d] || miss.has(d)) continue;
       max--;
       if (await take(d)) changed = true; else if (k > 1) { miss.add(d); changed = true; }
@@ -332,7 +338,10 @@ export class Accounts {
     const byMonth = new Map<string, number>();
     for (const [d, v] of mine) byMonth.set(d.slice(0, 7), Math.max(byMonth.get(d.slice(0, 7)) ?? 0, v[1]));
     const made = (await u.plans.plan().catch(() => null))?.made ?? null;
-    const base = r?.days.length ? r : summarise(mine.map(([d, v]) => [d, p.metered?.[d] ?? v[0]] as [string, number]).filter((x) => x[1] > 0), r?.totalKwh ?? null);
+    // The inverter's own count of a day is the better figure, but only when it is the whole day's: a count that stopped
+    // early, or one from a clock that is off, falls well short of what the readings add up to.
+    const counted = (meter: number | undefined, sum: number) => (meter !== undefined && meter >= sum * 0.8 && meter <= Math.max(sum * 1.6, sum + 2) ? meter : sum);
+    const base = r?.days.length ? r : summarise(mine.map(([d, v]) => [d, counted(p.metered?.[d], v[0])] as [string, number]).filter((x) => x[1] > 0), r?.totalKwh ?? null);
     return { ...base, totalKwh: base.totalKwh ?? made?.totalKwh ?? null, made, peak, peaks: [...byMonth].sort(), filling: !p.done };
   }
 

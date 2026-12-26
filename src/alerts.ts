@@ -39,22 +39,28 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
 
   // Load-shedding: say when it starts, when the battery is running out, and how it went once WAPDA is back.
   const cuts = [...(plan.yesterday.outages ?? []).map((c) => ({ ...c, date: plan.yesterday.date })), ...(plan.today.outages ?? []).map((c) => ({ ...c, date: plan.today.date }))];
-  let cut = cuts[cuts.length - 1];
-  // A cut that ran through midnight is one cut, not two.
-  const before = cuts[cuts.length - 2];
-  if (cut && before && cut.date === plan.today.date && before.date === plan.yesterday.date && cut.start <= '00:10' && (before.ongoing || before.end >= '23:45' || (before.end <= '00:10' && before.start > before.end))) {
-    cut = { ...cut, date: before.date, start: before.start, minutes: before.minutes + cut.minutes, battStart: before.battStart, kwh: before.kwh + cut.kwh };
+  type Cut = (typeof cuts)[number] & { endDate?: string };
+  let cut: Cut | undefined = cuts[cuts.length - 1];
+  // A cut that ran through midnight is one cut, not two. It keeps the day it began on, and the day it ended on.
+  const before = cuts[cuts.length - 2], toMidnight = (c: Cut) => c.ongoing || c.end >= '23:45' || (c.end <= '00:10' && c.start > c.end);
+  if (cut && before && cut.date === plan.today.date && before.date === plan.yesterday.date && cut.start <= '00:10' && toMidnight(before)) {
+    cut = { ...cut, date: before.date, endDate: plan.today.date, start: before.start, minutes: before.minutes + cut.minutes, battStart: before.battStart, kwh: before.kwh + cut.kwh };
+  } else if (cut && cut.date === plan.yesterday.date && toMidnight(cut) && plan.today.samples > 0) {
+    // It ran to midnight and today's readings show WAPDA present: it ended as the day turned.
+    cut = { ...cut, ongoing: false, end: '00:00', endDate: plan.today.date };
   }
+  // A house with no WAPDA at the inverter at all is not in load-shedding.
+  const never = !!cut && cut.minutes >= 20 * 60;
   const span = (m: number) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} minutes`);
-  if (l && l.ageMin <= 20 && l.gridUp === false) {
+  if (never) { /* nothing to announce */ } else if (l && l.ageMin <= 20 && l.gridUp === false) {
     const draw = Math.max(50, l.loadW - l.pvW), left = plan.settings.batteryKwh > 0 && l.battPct !== null ? (Math.max(0, l.battPct - 5) / 100) * plan.settings.batteryKwh * 1000 * 0.9 / draw : null;
     const eta = left === null ? '' : ` That is about ${left >= 1.5 ? `${Math.round(left)} hours` : `${Math.max(5, Math.round(left * 12) * 5)} minutes`} at the current use.`;
     const batt = l.battPct === null ? '' : ` The battery has ${Math.round(l.battPct)}%.`;
     out.push({ key: `outage:${cut?.ongoing ? `${cut.date} ${cut.start}` : 'now'}`, level: 'warn', title: 'Load-shedding: the house is on the battery', text: `WAPDA went off${cut?.ongoing ? ` at ${cut.start}` : ''}.${batt}${l.pvW > l.loadW ? ' The sun is covering the house for now.' : eta}`, cooldownMin: 6 * 60 });
     if (l.pvW <= l.loadW && ((left !== null && left <= 1) || (l.battPct !== null && l.battPct <= 20))) out.push({ key: 'outage-low', level: 'critical', title: 'Battery running out in load-shedding', text: `${batt.trim()}${eta} Switch off what you can.`.trim(), cooldownMin: 45 });
   } else if (l && l.gridUp && cut && !cut.ongoing && cut.minutes >= 5) {
-    const ended = parseNaive(`${cut.date} ${cut.end}:00`);
-    if (ended !== null && now - ended >= 0 && now - ended <= 45 * 60) out.push({ key: `outage-end:${cut.date} ${cut.end}`, level: 'info', title: 'WAPDA is back', text: `Load-shedding lasted ${span(cut.minutes)}, from ${cut.start} to ${cut.end}.${cut.battStart !== null && cut.battEnd !== null ? ` The battery went from ${Math.round(cut.battStart)}% to ${Math.round(cut.battEnd)}%.` : ''}`, cooldownMin: 24 * 60 });
+    const ended = parseNaive(`${cut.endDate ?? cut.date} ${cut.end}:00`);
+    if (ended !== null && now - ended >= 0 && now - ended <= 45 * 60) out.push({ key: `outage-end:${cut.endDate ?? cut.date} ${cut.end}`, level: 'info', title: 'WAPDA is back', text: `Load-shedding lasted ${span(cut.minutes)}, from ${cut.start} to ${cut.end}.${cut.battStart !== null && cut.battEnd !== null ? ` The battery went from ${Math.round(cut.battStart)}% to ${Math.round(cut.battEnd)}%.` : ''}`, cooldownMin: 24 * 60 });
   }
 
   // The inverter's own fault log: each new entry once.
@@ -84,9 +90,9 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
     if (span && span.minutes >= 10) {
       const why = reasonNow(span, l.battPct, plan.settings.batteryFloorPct), long = span.minutes >= 120 ? `${Math.round(span.minutes / 6) / 10} hours` : `${Math.round(span.minutes)} min`;
       out.push({
-        key: `wapda-now:${why}`, level: 'warn', title: 'WAPDA is feeding the house',
+        key: `wapda-now:${span.yesterday ? plan.yesterday.date : plan.today.date} ${span.start}`, level: 'warn', title: 'WAPDA is feeding the house',
         text: `On WAPDA for ${long} at ~${Math.round(l.loadW)} W: ${REASON_TEXT[why]}.`,
-        cooldownMin: 90,
+        cooldownMin: 20 * 60, // said once for the stretch, not again every hour and a half
       });
     }
   }
@@ -95,14 +101,14 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
     out.push({ key: 'overload', level: 'warn', title: 'Inverter overloaded', text: `Load is ${l.loadW} W${l.loadPct !== null ? ` (${Math.round(l.loadPct)}%)` : ''}, over your ${Math.round(plan.settings.overloadPct)}% limit. Switch off something heavy.`, cooldownMin: 30 });
   }
 
-  if (a.overByW > 0 && a.status !== 'ok') {
+  if (a.overByW > 0 && a.status !== 'ok' && l && l.ageMin <= 20) { // a warning about now needs a reading from now
     out.push({ key: 'overdoing', level: a.status === 'critical' ? 'critical' : 'warn', title: a.status === 'critical' ? 'Battery about to run out' : plan.hero.title, text: plan.hero.body, cooldownMin: a.status === 'critical' ? 20 : 180 });
   }
 
   // WAPDA predicted soon (once per predicted hour).
   if (a.firstGridHour) {
     const t0 = parseNaive(a.firstGridHour);
-    if (t0 !== null && t0 - now <= 3 * 3600 && !(l && !l.onBattery)) {
+    if (t0 !== null && t0 - now <= 3 * 3600 && l && l.ageMin <= 20 && l.onBattery) {
       out.push({ key: `grid-forecast:${a.firstGridHour}`, level: 'warn', title: 'WAPDA predicted', text: `At the current pattern WAPDA will be needed from ${t(a.firstGridHour)}. Cut load now to stay on solar/battery.`, cooldownMin: 360 });
     }
   }

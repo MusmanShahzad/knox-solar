@@ -19,6 +19,7 @@ function numOrNull(v: unknown): number | null {
   if (typeof v !== 'string') return null;
   const t = v.trim();
   if (t === '' || t === '-' || t === '--') return null;
+  // A figure with a comma is left unread: "1,200" is twelve hundred in one country and one point two in another.
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
 }
@@ -140,7 +141,8 @@ export function interpret(entries: Entry[], fallbackTs: Naive | null = null): Sa
     const per12 = volts / (volts < 18 ? 1 : volts < 36 ? 2 : 4);
     battPct = Math.round(Math.max(0, Math.min(100, ((per12 - 11.6) / (13.3 - 11.6)) * 100))); battEst = true;
   }
-  const loadPct = b.num('outputloadpercent', 'loadpercent', 'loadpercentage', 'acoutputload', 'loadl1percentage', 'aphaseloadrate');
+  const rawLoadPct = b.num('outputloadpercent', 'loadpercent', 'loadpercentage', 'acoutputload', 'loadl1percentage', 'aphaseloadrate');
+  const loadPct = rawLoadPct !== null && rawLoadPct >= 0 && rawLoadPct <= 200 ? rawLoadPct : null; // loggers do send garbled ones
   const returnV = b.num('backtodischargevoltage', 'batteryredischargevoltage'), leaveV = b.num('batteryrechargevoltage', 'backtogridvoltage', 'backtoutilityvoltage');
 
   const s: Sample = {
@@ -183,15 +185,15 @@ const OTHER_ENERGY = /charg|grid|load|feed|output|consum|bat|import|export|sell|
 export function countersOf(entries: Entry[]): Made {
   const out: Made = { todayKwh: null, monthKwh: null, yearKwh: null, totalKwh: null };
   for (const e of entries) {
-    const n = plainName(e.name), unit = e.unit.trim().toLowerCase(), v = Number(e.text);
-    if (!/^(wh|kwh|mwh)$/.test(unit) || !Number.isFinite(v) || v < 0 || OTHER_ENERGY.test(n) || !/generation|energy|yield|production/.test(n)) continue;
+    const n = plainName(e.name), unit = e.unit.trim().toLowerCase(), read = numOrNull(e.text), v = read ?? NaN; // an empty field is no count, not a count of zero
+    if (!/^(wh|kwh|mwh)$/.test(unit) || read === null || v < 0 || OTHER_ENERGY.test(n) || !/generation|energy|yield|production/.test(n)) continue;
     const kwh = unit === 'wh' ? v / 1000 : unit === 'mwh' ? v * 1000 : v;
     const key = /today|daily|ofday|oftheday|^day/.test(n) ? 'todayKwh' : /month/.test(n) ? 'monthKwh' : /year|annual/.test(n) ? 'yearKwh' : /total|accumulat|cumulat|lifetime/.test(n) ? 'totalKwh' : null;
     if (key && out[key] === null) out[key] = kwh;
   }
   // A house does not make 500 kWh in a day or five million in its life: such a figure was in Wh.
   if (out.todayKwh !== null && out.todayKwh > 500) out.todayKwh /= 1000;
-  if (out.totalKwh !== null && (out.totalKwh > 5e6 || (out.yearKwh !== null && out.yearKwh > 0 && out.totalKwh > out.yearKwh * 200 && out.totalKwh / 1000 >= out.yearKwh))) out.totalKwh /= 1000;
+  if (out.totalKwh !== null && (out.totalKwh > 5e6 || (out.yearKwh !== null && out.yearKwh >= 300 && out.totalKwh > out.yearKwh * 200 && out.totalKwh / 1000 >= out.yearKwh))) out.totalKwh /= 1000;
   const r = (x: number | null, d: number) => (x === null ? null : Math.round(x * d) / d);
   return { todayKwh: r(out.todayKwh, 100), monthKwh: r(out.monthKwh, 10), yearKwh: r(out.yearKwh, 1), totalKwh: r(out.totalKwh, 1) };
 }

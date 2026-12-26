@@ -38,10 +38,10 @@ export function buildReview(days: Array<{ report: DayReport; loads: LoadEvent[] 
   }
   // The headline number: how much of the house ran without WAPDA.
   if (use > 0.5) {
-    const own = Math.round(Math.max(0, 1 - grid / use) * 100);
+    const own = Math.round(Math.max(0, 1 - Math.min(grid, use) / use) * 100);
     out.push(own >= 85
       ? { good: true, title: `Sun and battery carried ${own}% of the house`, body: `Over ${span} WAPDA supplied only ${grid.toFixed(1)} kWh${rs(grid)}.` }
-      : { good: false, title: `WAPDA supplied ${100 - own}% of what the house used`, body: `That is ${grid.toFixed(1)} of ${use.toFixed(1)} kWh over ${span}${rs(grid)}.` });
+      : { good: false, title: `WAPDA supplied ${100 - own}% of what the house used`, body: grid > use * 1.05 ? `WAPDA gave ${grid.toFixed(1)} kWh over ${span}${rs(grid)}: the ${use.toFixed(1)} kWh the house used, and the rest to charge the battery.` : `That is ${grid.toFixed(1)} of ${use.toFixed(1)} kWh over ${span}${rs(grid)}.` });
   }
 
   // WAPDA running while the battery had charge: the cheapest thing to fix.
