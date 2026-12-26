@@ -41,7 +41,7 @@ let inv = null, invError = '', otherDay = null, devices = null, devError = '', a
 // Grey shapes where the content will be, while the inverter is being asked.
 const sk = (w, h = 16) => `<span class="skel" aria-hidden="true" style="width:${w};height:${h}px"></span>`;
 const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
-const FILLED = ['usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'faults', 'device', 'readings', 'devices', 'set-power', 'set-battery', 'set-other', 'look-power', 'look-battery', 'look-other'];
+const FILLED = ['week-title', 'week-body', 'usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'faults', 'device', 'readings', 'devices', 'set-power', 'set-battery', 'set-other', 'look-power', 'look-battery', 'look-other'];
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
@@ -92,7 +92,7 @@ function header() {
 
   if (trouble) {
     state = 'stale';
-    if (tab === 'now' || !plan) h = trouble;
+    h = trouble;
   } else if (tab === 'now' && plan?.needsSetup.length) {
     h = { title: plan.hero.title, body: 'Add your panel and battery size to see how long the battery will last.' };
     action = ['Add your system', openSettings];
@@ -102,6 +102,8 @@ function header() {
   }
   document.body.dataset.state = state;
   document.body.dataset.tab = tab;
+  // Only Now opens with the big answer; the other pages show it when something is wrong.
+  document.body.toggleAttribute('data-hero', tab === 'now' || !!trouble || (tab === 'inverter' && !!invError && !inv));
   document.querySelector('meta[name=theme-color]').content = { wapda: '#AF3A1C', stale: '#4A5876', waiting: '#4A5876' }[state] ?? '#1B3A8C';
   document.body.toggleAttribute('data-loading', tab === 'inverter' ? !inv && !invError : tab === 'now' || tab === 'days' ? !plan && !trouble : false);
   for (const [id, text] of [['title', nb(h.title)], ['lede', nb(h.body)]]) if ($(id).textContent !== text) $(id).textContent = text;
@@ -109,7 +111,8 @@ function header() {
   if (action) { $('hero-action').textContent = action[0]; $('hero-action').onclick = action[1]; }
 
   const l = plan?.latest;
-  $('plant').textContent = plan?.plantName || 'Knox Solar';
+  $('plant').textContent = tab === 'now' ? plan?.plantName || 'Knox Solar' : { days: 'Days', inverter: 'Inverter', alerts: 'Alerts', ask: 'Ask' }[tab];
+  const ah = alertsHeadline(); $('alerts-about').textContent = ah.body ? `${ah.title}. ${ah.body}` : `${ah.title}.`;
   $('age').textContent = !l ? 'Refresh' : l.ageMin <= 1 ? 'Just now' : l.ageMin < 90 ? `${l.ageMin} min ago` : `${Math.round(l.ageMin / 60)} h ago`;
 }
 
@@ -181,6 +184,7 @@ function renderDays() {
     dayIndex = +b.dataset.i; otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked; setSub('days', 'day');
   }));
 
+  const wk = daysHeadline(); $('week-title').textContent = nb(wk.title); $('week-body').textContent = nb(wk.body);
   const group = (name, cls, list) => (list.length ? `<h3>${name}</h3><ul class="review ${cls}">${list.map((r) => `<li><i></i><div><b>${esc(nb(r.title))}</b><p>${esc(nb(r.body))}</p></div></li>`).join('')}</ul>` : '');
   const rev = plan.review ?? [];
   $('review-block').hidden = !rev.length;
@@ -195,7 +199,7 @@ function renderDays() {
   $('day-flow').hidden = !has || !d.flow;
   if (has && d.flow) flowPicture($('day-flow'), d.flow, { battPct: null, format: (v) => `${v.toFixed(1)} kWh`, live: false, label: flowWords(d.flow, false) });
   $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = !has;
-  $('usage-day').textContent = $('day-title').textContent;
+  $('usage-day').textContent = `${$('day-title').textContent}: when WAPDA ran and what used the most.`;
   $('day-prev').disabled = false; $('day-next').disabled = d.date >= plan.generatedAt.slice(0, 10);
   if (has && tab === 'days' && subs.days === 'day') {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
@@ -481,6 +485,12 @@ async function ask(text) {
 }
 
 // Sections
+// The bottom bar lifts the current section into a bubble over a cut-out; this tells the bar where.
+function placeBubble() {
+  const shown = [...document.querySelectorAll('#tabs button')].filter((b) => !b.hidden);
+  $('tabs').style.setProperty('--n', shown.length);
+  $('tabs').style.setProperty('--i', Math.max(0, shown.findIndex((b) => b.hasAttribute('aria-current'))));
+}
 function render() {
   header();
   if (tab === 'alerts') renderAlerts();
@@ -493,6 +503,7 @@ function show(name) {
   store.set('tab', name);
   document.querySelectorAll('main .tab').forEach((t) => { t.hidden = t.id !== `tab-${name}`; });
   document.querySelectorAll('#tabs button').forEach((b) => (b.dataset.tab === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  placeBubble();
   if (name === 'alerts') { markSeen(); renderPush(); }
   scrollTo(0, 0);
   render();
@@ -648,6 +659,7 @@ async function start() {
   feedWidget();
   try { health = await api('/api/health'); } catch { health = {}; }
   $('ask-tab').hidden = !health.ai || session === 'demo';
+  placeBubble();
   $('account-row').hidden = session === 'demo'; $('demo-row').hidden = session !== 'demo';
   const last = store.get('tab');
   show(['days', 'alerts', 'inverter'].includes(last) || (last === 'ask' && health.ai) ? last : 'now');
