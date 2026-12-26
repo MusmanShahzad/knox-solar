@@ -38,12 +38,15 @@
 
 <main class="wrap">
   <section class="tab" id="tab-now">
-    <div class="col">
+    <div class="seg" data-group="now" role="tablist"><button type="button" role="tab" data-sub="live">Right now</button><button type="button" role="tab" data-sub="ahead">Ahead</button></div>
+    <div class="sub" data-group="now" data-sub="live">
       <section id="use-block"><h2 id="use-title"></h2><div class="flow" id="use"></div><p class="none" id="use-words"></p><dl class="table" id="use-details"></dl><button class="text" id="go-switch">Change power source</button></section>
-      <section id="forecast-block" hidden><h2>The next 36 hours</h2><div class="chart" id="forecast"></div><p class="readout" id="forecast-readout"></p></section>
       <section id="todo-block"><h2>What to do</h2><ol class="timetable" id="todo"></ol></section>
     </div>
-    <section class="col" id="sun-block"><h2>Sun ahead</h2><div id="sun"></div></section>
+    <div class="sub" data-group="now" data-sub="ahead" hidden>
+      <section id="forecast-block" hidden><h2>The next 36 hours</h2><div class="chart" id="forecast"></div><p class="readout" id="forecast-readout"></p></section>
+      <section id="sun-block"><h2>Sun in the coming days</h2><div id="sun"></div></section>
+    </div>
   </section>
 
   <section class="tab" id="tab-days" hidden>
@@ -71,15 +74,17 @@
   </section>
 
   <section class="tab" id="tab-inverter" hidden>
-    <div class="seg" data-group="inverter" role="tablist"><button type="button" role="tab" data-sub="power">Power</button><button type="button" role="tab" data-sub="devices">Devices</button><button type="button" role="tab" data-sub="health">Health</button></div>
+    <div class="seg" data-group="inverter" role="tablist"><button type="button" role="tab" data-sub="power">Power</button><button type="button" role="tab" data-sub="battery">Battery</button><button type="button" role="tab" data-sub="other">Other</button><button type="button" role="tab" data-sub="devices">Devices</button><button type="button" role="tab" data-sub="health">Health</button></div>
+    <p class="formerror" id="ctl-msg" role="status"></p>
     <div class="sub" data-group="inverter" data-sub="power">
       <section id="power-block"><h2>What runs the house</h2><div class="choices" id="power"></div></section>
-      <section id="more-block"><h2>Other settings</h2><div id="more"></div></section>
-      <details id="advanced-block"><summary>Advanced settings</summary>
-        <p class="none">These change how the inverter itself behaves. A wrong battery voltage or current can shorten the battery's life, so change one thing at a time and ask your installer if unsure.</p>
-        <div id="advanced"></div>
-      </details>
-      <p class="formerror" id="ctl-msg" role="status"></p>
+      <section class="setgroup" data-set="power"><h2>Priorities</h2><div class="setlist" id="set-power"></div><div class="looklist" id="look-power"></div></section>
+    </div>
+    <div class="sub" data-group="inverter" data-sub="battery" hidden>
+      <section class="setgroup" data-set="battery"><h2>Battery settings</h2><p class="none">A wrong battery voltage or current can shorten the battery's life. Change one thing at a time, and ask your installer if unsure.</p><div class="setlist" id="set-battery"></div><div class="looklist" id="look-battery"></div></section>
+    </div>
+    <div class="sub" data-group="inverter" data-sub="other" hidden>
+      <section class="setgroup" data-set="other"><h2>Sound, screen and protection</h2><div class="setlist" id="set-other"></div><div class="looklist" id="look-other"></div></section>
     </div>
     <div class="sub" data-group="inverter" data-sub="devices" hidden>
       <section id="devices-block"><h2>Your devices</h2><div id="devices"></div>
@@ -98,7 +103,6 @@
       <section><h2>Faults</h2><ol class="timetable" id="faults"></ol></section>
       <section><h2>Details</h2><dl class="table" id="device"></dl>
         <details id="readings-block"><summary>All readings</summary><dl class="table" id="readings"></dl></details>
-        <details id="locked-block"><summary>Settings you can only look at</summary><p class="none">These stay with your installer and the Knox app: a wrong value can damage the battery or your appliances.</p><dl class="table" id="locked"></dl></details>
       </section>
     </div>
   </section>
@@ -133,7 +137,6 @@
       <label>City<input name="city" type="text" maxlength="80" autocomplete="off"><small>For the weather forecast</small></label>
       <label>WAPDA price, Rs per unit<input name="tariffPerKwh" type="number" step="any" min="0" inputmode="decimal"><small>From your bill. Leave at 0 to hide rupees</small></label>
     </fieldset>
-      <div class="account"><h3>Inverter settings</h3><p>What runs the house, charging and the battery voltages are set on the inverter itself.</p><div class="buttons"><button type="button" class="text" id="to-inverter">Open inverter settings</button></div></div>
     </div>
     <div class="sub" data-group="settings" data-sub="tuning" hidden>
       <fieldset>

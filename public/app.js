@@ -26,21 +26,22 @@ for (const old of ['dashboardKey', 'serverUrl', 'lastPlan', 'plan2']) store.set(
 let plan = null, health = {}, alerts = [], push = { server: null, phone: null, error: '' };
 let tab = 'now', dayIndex = null, trouble = null, loading = false, started = false, chat = [];
 // Sub-sections inside Days, Inverter and Settings.
-const SUBS = { days: ['week', 'day', 'usage'], inverter: ['power', 'devices', 'health'], settings: ['system', 'tuning', 'account'] };
+const SUBS = { now: ['live', 'ahead'], days: ['week', 'day', 'usage'], inverter: ['power', 'battery', 'other', 'devices', 'health'], settings: ['system', 'tuning', 'account'] };
 const subs = Object.fromEntries(Object.entries(SUBS).map(([g, names]) => [g, names.includes(store.get(`sub-${g}`)) && g !== 'settings' ? store.get(`sub-${g}`) : names[0]]));
 function setSub(group, name, draw = true) {
   subs[group] = name;
   if (group !== 'settings') store.set(`sub-${group}`, name);
   document.querySelectorAll(`.sub[data-group=${group}]`).forEach((el) => { el.hidden = el.dataset.sub !== name; });
   document.querySelectorAll(`.seg[data-group=${group}] button`).forEach((b) => b.setAttribute('aria-selected', String(b.dataset.sub === name)));
-  if (group === 'settings') { $('settings-save').hidden = name === 'account'; $('settings').scrollTop = 0; } else if (draw) { scrollTo(0, 0); render(); if (group === 'inverter') renderInverter(); }
+  if (group === 'settings') { $('settings-save').hidden = name === 'account'; $('settings').scrollTop = 0; } else if (draw) { scrollTo(0, 0); render(); if (group === 'inverter') { renderInverter(); if (inv && GROUPS.includes(name)) readValues(inGroup(name), inv); } }
+  document.querySelector(`.seg[data-group=${group}] [aria-selected=true]`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 let inv = null, invError = '', otherDay = null, devices = null, devError = '', alertsLoaded = false;
 
 // Grey shapes where the content will be, while the inverter is being asked.
 const sk = (w, h = 16) => `<span class="skel" aria-hidden="true" style="width:${w};height:${h}px"></span>`;
 const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
-const FILLED = ['usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices', 'advanced'];
+const FILLED = ['usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'faults', 'device', 'readings', 'devices', 'set-power', 'set-battery', 'set-other', 'look-power', 'look-battery', 'look-other'];
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
@@ -120,7 +121,7 @@ function renderNow() {
     return `${d === 'Today' ? '' : `${d} `}${clock(h.hour)}: battery ${Math.round(h.socPct)}%, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.gridW >= 50 ? `, WAPDA ${watts(h.gridW)}` : ''}`;
   };
   $('forecast-block').hidden = !hrs.length;
-  if (tab === 'now' && hrs.length) {
+  if (tab === 'now' && subs.now === 'ahead' && hrs.length) {
     timeline($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'long' }) })), {
       startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: say, onHour: (i) => { $('forecast-readout').textContent = nb(say(i)); },
     });
@@ -195,7 +196,7 @@ function renderDays() {
   if (has && d.flow) flowPicture($('day-flow'), d.flow, { battPct: null, format: (v) => `${v.toFixed(1)} kWh`, live: false, label: flowWords(d.flow, false) });
   $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = !has;
   $('usage-day').textContent = $('day-title').textContent;
-  $('day-prev').disabled = !!otherDay || dayIndex === 0; $('day-next').disabled = !otherDay && dayIndex === days.length - 1;
+  $('day-prev').disabled = false; $('day-next').disabled = d.date >= plan.generatedAt.slice(0, 10);
   if (has && tab === 'days' && subs.days === 'day') {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
     timeline($('day-chart'), d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples })), { floorPct: plan.settings.batteryFloorPct, describe: say, onHour: (i) => { $('day-readout').textContent = nb(say(i)); } });
@@ -208,23 +209,26 @@ function renderDays() {
   $('day-loads').innerHTML = d.loads.length ? d.loads.map((e) => `<li><h3>${esc(guessName(e.guess))}</h3><span class="kwh">${e.kwh.toFixed(1)} kWh</span><p>${nb(`${watts(e.watts)} from ${hm(e.start)} ${e.ongoing ? 'and still running' : `to ${hm(e.end)}`}`)}. ${e.onGridPct >= 95 ? 'All on WAPDA.' : e.onGridPct >= 5 ? `${e.onGridPct}% on WAPDA.` : 'No WAPDA.'}</p></li>`).join('') + '<li class="none" style="display:block">Names are guesses from the size and length of each load.</li>' : `<li class="none" style="display:block">${has ? 'No big loads.' : 'No readings.'}</li>`;
 }
 
-function stepDay(by) {
-  if (!plan) return;
-  const n = plan.days.length;
-  dayIndex = otherDay ? n - 1 : Math.min(n - 1, Math.max(0, (dayIndex ?? n - 1) + by));
-  otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked;
-  renderDays();
-}
-$('day-prev').addEventListener('click', () => stepDay(-1));
-$('day-next').addEventListener('click', () => stepDay(1));
-$('day-pick').addEventListener('change', async (e) => {
-  const date = e.target.value;
-  if (!date || !plan) return;
+async function openDay(date) {
   skeletonDay();
+  $('day-pick').value = date;
   try { otherDay = await api(`/api/day?date=${encodeURIComponent(date)}`, { timeout: 60000 }); delete $('day-chart').dataset.picked; renderDays(); } catch (err) {
     if (err instanceof SignedOut) signedOut(err.message); else { otherDay = null; renderDays(); $('day-facts').textContent = err.message; }
   }
-});
+}
+// The arrows walk through any day, not only the last seven.
+function stepDay(by) {
+  if (!plan) return;
+  const cur = (otherDay ?? plan.days[dayIndex ?? plan.days.length - 1]).date, d = noon(cur);
+  d.setUTCDate(d.getUTCDate() + by);
+  const date = d.toISOString().slice(0, 10), i = plan.days.findIndex((x) => x.date === date);
+  if (date > plan.generatedAt.slice(0, 10) || date < '2015-01-01') return;
+  delete $('day-chart').dataset.picked;
+  if (i >= 0) { dayIndex = i; otherDay = null; $('day-pick').value = ''; renderDays(); } else openDay(date);
+}
+$('day-prev').addEventListener('click', () => stepDay(-1));
+$('day-next').addEventListener('click', () => stepDay(1));
+$('day-pick').addEventListener('change', (e) => { if (e.target.value && plan) openDay(e.target.value); });
 
 // Inverter: its own settings, faults and readings
 const MODES = {
@@ -235,9 +239,10 @@ const MODES = {
 const CHARGE = { solaronly: 'Only the sun charges the battery', solar: 'The sun charges the battery first, then WAPDA', solarwapda: 'The sun and WAPDA charge the battery together', wapda: 'WAPDA charges the battery first' };
 const power = () => inv?.controls?.find((c) => c.kind === 'power' && c.options.some((o) => MODES[o.mode]));
 const chosen = (c) => c?.options.find((o) => o.value === c.value);
-// One-button actions such as "restore defaults" are not settings to look at.
-const viewOnly = (c) => !c.level && c.options.length !== 1;
-const advanced = () => (inv?.controls ?? []).filter((c) => c.level === 'advanced').sort((a, b) => !!b.role - !!a.role);
+// Inverter settings are sorted by what they are about, one page each.
+const GROUPS = ['power', 'battery', 'other'];
+const groupOf = (c) => (c.kind === 'power' || c.kind === 'charge' || /priority/i.test(c.name) ? 'power' : c.role || /batt|charg|bulk|float|cut.?off|recharge/i.test(c.name) ? 'battery' : 'other');
+const inGroup = (g) => (inv?.controls ?? []).filter((c) => groupOf(c) === g);
 const ROLE = { return: 'Go back to the battery at', leave: 'Leave the battery for WAPDA at' };
 const title = (c) => (c.kind === 'charge' ? 'What charges the battery' : ROLE[c.role] ?? c.name);
 const pickList = (x) => `<label class="pickone">${esc(title(x))}<select data-id="${esc(x.id)}"${x.value === undefined ? ' disabled' : ''}>${chosen(x) ? '' : `<option value="">${x.value === undefined ? 'Asking the inverter' : 'Unknown'}</option>`}${x.options.map((o) => `<option value="${esc(o.value)}"${o.value === x.value ? ' selected' : ''}>${esc(optionName(x, o))}</option>`).join('')}</select></label>`;
@@ -255,37 +260,40 @@ function renderInverter() {
   renderDevices();
   if (!inv) {
     const busy = !invError;
-    for (const id of ['readings', 'locked']) $(id).innerHTML = '';
-    $('power').innerHTML = busy ? sk('100%', 92) + sk('100%', 92) + sk('100%', 92) : ''; $('more').innerHTML = busy ? sk('40%') + sk('100%', 48) : '';
+    $('readings').innerHTML = '';
+    $('power').innerHTML = busy ? sk('100%', 92) + sk('100%', 92) + sk('100%', 92) : '';
+    for (const g of GROUPS) { $(`set-${g}`).innerHTML = busy ? sk('40%') + sk('100%', 48) + sk('40%') + sk('100%', 48) : ''; $(`look-${g}`).innerHTML = ''; }
     $('faults').innerHTML = busy ? skRows(1) : ''; $('device').innerHTML = busy ? sk('100%', 30) + sk('100%', 30) + sk('100%', 30) : '';
     $('ctl-msg').textContent = '';
-    $('power-block').hidden = $('more-block').hidden = !busy; $('readings-block').hidden = $('locked-block').hidden = $('advanced-block').hidden = true;
+    $('power-block').hidden = !busy; $('readings-block').hidden = true;
     return;
   }
-  $('power-block').hidden = $('readings-block').hidden = $('locked-block').hidden = false;
+  $('power-block').hidden = $('readings-block').hidden = false;
   const c = power();
   const rank = ['battery', 'solar', 'wapda'], at = (o) => (rank.includes(o.mode) ? rank.indexOf(o.mode) : 9);
   $('power').innerHTML = c ? [...c.options].sort((a, b) => at(a) - at(b)).map((o) => {
     const m = MODES[o.mode];
     return `<button data-id="${esc(c.id)}" data-value="${esc(o.value)}" aria-pressed="${o.value === c.value}"${c.value === undefined ? ' disabled' : ''}><span class="order" aria-hidden="true">${(m?.order ?? []).map(icon).join('')}</span><b>${esc(optionName(c, o))}</b><span>${esc(m?.what ?? 'A mode of this model. See its manual.')}</span></button>`;
   }).join('') : `<p class="none">${inv.controls === null ? 'Knox did not answer. Try again in a minute.' : 'This inverter or account does not allow changes over the internet. Use the buttons on the inverter.'}</p>`;
-  const more = (inv.controls ?? []).filter((x) => x.kind && x !== c);
-  $('more-block').hidden = !more.length;
-  $('more').innerHTML = more.map(pickList).join('');
-  const adv = advanced();
-  $('advanced-block').hidden = !adv.length || session === 'demo';
-  $('advanced').innerHTML = $('advanced-block').open ? adv.map(pickList).join('') : '';
+  // Every other setting, sorted onto the page it belongs to. The demo can look but not change.
+  for (const g of GROUPS) {
+    const all = inGroup(g).filter((x) => x !== c), edit = session === 'demo' ? all.filter((x) => x.kind) : all.filter((x) => x.level), look = all.filter((x) => !edit.includes(x) && x.options.length !== 1);
+    edit.sort((x, y) => !!y.role - !!x.role);
+    $(`set-${g}`).innerHTML = edit.map(pickList).join('');
+    $(`look-${g}`).innerHTML = look.length ? `<h3>Shown only</h3><p class="none">These stay with your installer and the Knox app.</p><dl class="table">${look.map((x) => (x.value === undefined ? `<div><dt>${esc(x.name)}</dt><dd>${sk('56px', 14)}</dd></div>` : row(x.name, x.value === null ? 'No answer' : `${chosen(x)?.label ?? x.value}${x.unit ? ` ${x.unit}` : ''}`))).join('')}</dl>` : '';
+    const empty = !edit.length && !look.length;
+    document.querySelector(`.setgroup[data-set=${g}]`).hidden = empty && g === 'power';
+    if (empty && g !== 'power') $(`set-${g}`).innerHTML = `<p class="none">${inv.controls === null ? 'Knox did not answer. Try again in a minute.' : 'This inverter has no settings of this kind that can be reached over the internet.'}</p>`;
+  }
   $('faults').innerHTML = inv.faults === null ? '<li class="none" style="display:block">Knox did not answer.</li>' : inv.faults.length ? inv.faults.map((f) => `<li class="${f.open ? 'critical' : ''}"><time><b>${esc(plan && f.at ? dayName(f.at) : f.at.slice(0, 10))}</b>${f.at.length > 15 ? hm(f.at.slice(11, 16)) : ''}</time><div><h3>${esc(f.text)}</h3><p>${f.open ? 'Still active.' : 'Over.'}</p></div></li>`).join('') : '<li class="none" style="display:block">The inverter has not reported any.</li>';
   $('device').innerHTML = [['Status', inv.device.online === null ? 'Unknown' : inv.device.online ? 'Online' : 'Offline'], ['Serial number', inv.device.serial], ['Wi-Fi plug', inv.device.plug], ['Plug firmware', inv.device.firmware]].filter(([, v]) => v).map(([k, v]) => row(k, v)).join('');
   $('readings').innerHTML = inv.readings.map((x) => row(x.name, `${x.value}${x.unit ? ` ${x.unit}` : ''}`)).join('');
-  const locked = (inv.controls ?? []).filter(viewOnly);
-  $('locked-block').hidden = !locked.length;
-  $('locked').innerHTML = locked.map((x) => (x.value === undefined ? `<div><dt>${esc(x.name)}</dt><dd>${sk('56px', 14)}</dd></div>` : row(x.name, x.value === null ? 'No answer' : `${chosen(x)?.label ?? x.value}${x.unit ? ` ${x.unit}` : ''}`))).join('');
 }
 // The inverter answers one question at a time, so values fill in as they arrive.
 async function readValues(list, mine) {
   for (const c of list) {
-    if (c.value !== undefined) continue;
+    if (c.value !== undefined || c.asked) continue;
+    c.asked = true;
     try { c.value = (await api(`/api/control?id=${encodeURIComponent(c.id)}`, { timeout: 60000 })).value; } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); c.value = null; }
     if (inv !== mine) return;
     renderInverter();
@@ -301,12 +309,10 @@ async function loadInverter() {
   }
   renderInverter();
   const mine = inv, c = power();
-  await readValues([...(c ? [c] : []), ...(inv.controls ?? []).filter((x) => x.kind && x !== c)], mine);
+  // What the header needs first, then whatever page is open.
+  await readValues([...(c ? [c] : []), ...(GROUPS.includes(subs.inverter) ? inGroup(subs.inverter) : [])], mine);
 }
-$('locked-block').addEventListener('toggle', () => { if ($('locked-block').open && inv) readValues((inv.controls ?? []).filter(viewOnly), inv); });
 
-$('advanced-block').addEventListener('toggle', () => { if ($('advanced-block').open && inv) { renderInverter(); readValues(advanced(), inv); } });
-$('advanced').addEventListener('change', (e) => { if (e.target.value) change(e.target.dataset.id, e.target.value); });
 
 // Every plug and inverter on the Knox account
 function renderDevices() {
@@ -369,9 +375,9 @@ async function change(id, value) {
     : 'This changes the setting on the inverter itself.';
   const ask = c.level === 'advanced'
     ? [`Change “${title(c)}”?`, `From ${was} to ${name}. ${risk}`, `Set to ${name}`]
-    : [c.kind === 'power' ? `Switch to ${name}?` : `Change to “${name}”?`, `${m ? m.ask : c.kind === 'charge' && o.mode && o.mode !== 'solaronly' ? 'Charging from WAPDA adds to your bill.' : 'This changes the setting on the inverter itself.'}${c.kind === 'power' ? ' Lights may flicker for a moment.' : ''}`, c.kind === 'power' ? `Switch to ${name}` : 'Change it'];
+    : [c.kind === 'power' && c === power() ? `Switch to ${name}?` : `Change to “${name}”?`, `${m ? m.ask : c.kind === 'charge' && o.mode && o.mode !== 'solaronly' ? 'Charging from WAPDA adds to your bill.' : 'This changes the setting on the inverter itself.'}${c.kind === 'power' ? ' Lights may flicker for a moment.' : ''}`, c.kind === 'power' ? `Switch to ${name}` : 'Change it'];
   if (!(await confirmFirst(...ask))) return renderInverter();
-  document.querySelectorAll('#power button,#more select,#advanced select').forEach((b) => { b.disabled = true; });
+  document.querySelectorAll('#power button,.setlist select').forEach((b) => { b.disabled = true; });
   msg.className = 'note'; msg.textContent = 'Telling the inverter. This can take up to a minute.';
   try {
     const r = await api('/api/control', { method: 'PUT', body: { id, value }, timeout: 115000 });
@@ -387,7 +393,7 @@ async function change(id, value) {
   renderInverter();
 }
 $('power').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) change(b.dataset.id, b.dataset.value); });
-$('more').addEventListener('change', (e) => { if (e.target.value) change(e.target.dataset.id, e.target.value); });
+document.querySelectorAll('.setlist').forEach((el) => el.addEventListener('change', (e) => { if (e.target.value) change(e.target.dataset.id, e.target.value); }));
 $('go-switch').addEventListener('click', () => { setSub('inverter', 'power', false); show('inverter'); });
 
 // Alerts and phone push
@@ -478,7 +484,7 @@ async function ask(text) {
 function render() {
   header();
   if (tab === 'alerts') renderAlerts();
-  if (!plan) { if (trouble) { for (const id of FILLED) if (!['alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices'].includes(id)) $(id).textContent = ''; } else skeletons(); return; }
+  if (!plan) { if (trouble) { for (const id of FILLED) if (!['alerts', 'power', 'faults', 'device', 'readings', 'devices'].includes(id) && !/^(set|look)-/.test(id)) $(id).textContent = ''; } else skeletons(); return; }
   if (tab === 'now') renderNow();
   if (tab === 'days') renderDays();
 }
@@ -549,7 +555,6 @@ $('settings-form').addEventListener('submit', async (ev) => {
   try { await api('/api/settings', { method: 'PUT', body }); $('settings').close(); await load(true); } catch (e) { $('settings-msg').textContent = e.message || 'Sign in again to do that.'; }
 });
 $('open-settings').addEventListener('click', openSettings);
-$('to-inverter').addEventListener('click', () => { $('settings').close(); setSub('inverter', 'power', false); show('inverter'); });
 document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setSub(seg.dataset.group, b.dataset.sub); }));
 for (const g of Object.keys(SUBS)) setSub(g, subs[g], false);
 $('leave-demo').addEventListener('click', () => signedOut());
