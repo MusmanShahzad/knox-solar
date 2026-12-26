@@ -256,18 +256,24 @@ export class InverterClient {
     const c = await this.chain();
     return this.cached(`records:${c.pid}`, 3 * 3600, async () => {
       const today = dateStr(this.nowN()), y = +today.slice(0, 4), m = +today.slice(5, 7), days: Array<[string, number]> = [];
-      let failed = 0;
+      let failed = 0, perDevice = false;
       for (let k = 0; k < 13; k++) {
         const d = new Date(Date.UTC(y, m - 1 - k, 1)), ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
         try {
-          const r = await this.t.call('queryPlantEnergyMonthPerDay', { plantid: c.pid, date: ym });
+          // The plant's totals first; many inverters report them only per device, so that is asked next.
+          const good = (x: any) => (x?.perday ?? []).some((p: any) => Number(p?.val) > 0);
+          let r = perDevice ? null : await this.t.call('queryPlantEnergyMonthPerDay', { plantid: c.pid, date: ym }).catch((e) => { if (e instanceof LoginRefused) throw e; return null; });
+          if (!good(r)) { const d = await this.t.call('queryDeviceEnergyMonthPerDay', { ...InverterClient.dev(c), date: ym }); if (good(d)) { r = d; perDevice = true; } else if (!r) r = d; }
           for (const p of r?.perday ?? []) { const v = Number(p?.val), day = String(p?.ts ?? '').slice(0, 10); if (v > 0 && v < 2000 && /^\d{4}-\d\d-\d\d$/.test(day) && day <= today) days.push([day, Math.round(v * 100) / 100]); }
         } catch (e) { if (e instanceof LoginRefused) throw e; if (++failed >= 3) break; }
       }
       if (failed >= 3 && !days.length) throw new Error('The inverter platform did not give the long-term history.');
       days.sort((a, b) => (a[0] < b[0] ? -1 : 1));
       let totalKwh: number | null = null;
-      try { const v = Number((await this.t.call('queryPlantEnergyTotal', { plantid: c.pid }))?.energy); if (v > 0) totalKwh = Math.round(v * 10) / 10; } catch (e) { if (e instanceof LoginRefused) throw e; }
+      for (const [action, q] of [['queryPlantEnergyTotal', { plantid: c.pid }], ['queryDeviceEnergyTotal', InverterClient.dev(c)]] as const) {
+        if (totalKwh !== null) break;
+        try { const v = Number((await this.t.call(action, q))?.energy); if (v > 0) totalKwh = Math.round(v * 10) / 10; } catch (e) { if (e instanceof LoginRefused) throw e; }
+      }
       return summarise(days, totalKwh);
     });
   }

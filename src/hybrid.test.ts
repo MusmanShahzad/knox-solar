@@ -315,11 +315,17 @@ test('long-term records: daily totals over the months, the best day and month', 
   assert.equal(r.bestDay![1], Math.max(...r.days.map((d) => d[1])));
   assert.ok(['2026-06', '2026-07'].includes(r.bestMonth![0]), 'summer wins');
   await inv.records(); assert.equal(calls, 13, 'kept for a while, not asked again');
+  // An inverter whose totals are kept per device, not per plant.
+  const seen: string[] = [];
+  const perDev = new InverterClient({ call: async (x, p) => { if (/Energy/.test(x)) seen.push(x); if (x === 'queryPlantEnergyMonthPerDay') return { perday: [{ val: '0.00', ts: `${p!.date}-01 00:00:00` }] }; if (x === 'queryPlantEnergyTotal') return { energy: '0.0' }; if (x === 'queryDeviceEnergyMonthPerDay') return t.call('queryPlantEnergyMonthPerDay', p); if (x === 'queryDeviceEnergyTotal') return { energy: '812.4' }; return t.call(x, p); } }, () => 0, local);
+  const pd = await perDev.records();
+  assert.deepEqual([pd.months.length, pd.totalKwh, pd.since], [12, 812.4, '2026-01-01']);
+  assert.equal(seen.filter((x) => x === 'queryPlantEnergyMonthPerDay').length, 1, 'once the device answers, the plant is not asked again');
   // A platform that refuses says so; one failed month does not lose the rest.
   let k = 0;
-  const flaky = new InverterClient({ call: (a, p) => { if (a === 'queryPlantEnergyMonthPerDay' && ++k === 2) throw new Error('busy'); return t.call(a, p); } }, () => 0, local);
+  const flaky = new InverterClient({ call: (a, p) => { if (a === 'queryDeviceEnergyMonthPerDay') throw new Error('no'); if (a === 'queryPlantEnergyMonthPerDay' && ++k === 2) throw new Error('busy'); return t.call(a, p); } }, () => 0, local);
   assert.equal((await flaky.records()).months.length, 11);
-  const dead = new InverterClient({ call: (a, p) => { if (a === 'queryPlantEnergyMonthPerDay') throw new Error('no'); return t.call(a, p); } }, () => 0, local);
+  const dead = new InverterClient({ call: (a, p) => { if (/EnergyMonthPerDay/.test(a)) throw new Error('no'); return t.call(a, p); } }, () => 0, local);
   await assert.rejects(dead.records(), /did not give the long-term history/);
 });
 
@@ -328,8 +334,8 @@ test('history is added up from readings when the platform keeps no daily totals'
   const ms = Date.UTC(2026, 11, 17, 10, 20), local = () => nowNaive(new Date(ms), 'Asia/Karachi'), world = new MockTransport(local);
   let asked: string[] = [];
   const transport = () => ({ call: async (a: string, p: any) => {
-    if (a === 'queryPlantEnergyMonthPerDay') return { perday: [] };
-    if (a === 'queryPlantEnergyTotal') return { energy: '0' };
+    if (/EnergyMonthPerDay/.test(a)) return { perday: [] };
+    if (/EnergyTotal/.test(a)) return { energy: '0' };
     if (a === 'queryDeviceDataOneDay') { asked.push(String(p.date)); if (String(p.date) < '2026-12-05') return { title: [], row: [] }; }
     return world.call(a, p);
   } });
