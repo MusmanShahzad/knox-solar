@@ -391,3 +391,94 @@ test('the sky hour by hour: sun height, weather, and a stretch on WAPDA that beg
   p = composePlan({ ...base, now: n('2026-12-25 09:30:00'), today: at('2026-12-25', five(0, 570, (m) => m < 300)), yesterday: at('2026-12-24', five(0, 1440, () => false)) });
   assert.equal(p.hero.title, 'On WAPDA since 5:01 am', 'a stretch that began today is told as before');
 });
+
+test("the inverter's own production counters are read by their unit, and a plug in fault is not called offline", async () => {
+  const { countersOf } = await import('./readings.js'), { parseLive } = await import('./inverter.js'), { pct } = await import('./transport.js');
+  const e = (name: string, text: string, unit: string) => ({ name: name.toLowerCase().replace(/[^a-z0-9]+/g, ''), text, unit });
+  // As recorded from an inverter of this family: three in Wh, and a lifetime figure labelled kWh that is really Wh.
+  assert.deepEqual(countersOf([e('Today generation', '11762', 'Wh'), e('Month generation', '50389', 'Wh'), e('Year generation', '4370034', 'Wh'), e('Energy Total', '10104399', 'kWh')]),
+    { todayKwh: 11.76, monthKwh: 50.4, yearKwh: 4370, totalKwh: 10104 });
+  assert.deepEqual(countersOf([e('PV energy today', '8.4', 'kWh'), e('Total PV energy', '1.25', 'MWh'), e('Charging energy of day', '900', 'Wh'), e('Grid energy of day', '300', 'Wh'), e('Output load energy of day', '5000', 'Wh')]),
+    { todayKwh: 8.4, monthKwh: null, yearKwh: null, totalKwh: 1250 }, 'battery, grid and load energy are not production');
+  assert.deepEqual(countersOf([e('PV1 Input Power', '900', 'W'), e('Today generation', '12', '')]), { todayKwh: null, monthKwh: null, yearKwh: null, totalKwh: null }, 'nothing without an energy unit');
+  const live = parseLive([{ title: 'PV1 Input Power', val: '900', unit: 'W' }, { title: 'AC output active power', val: '300', unit: 'W' }, { title: 'Battery Capacity', val: '80', unit: '%' }, { title: 'Today generation', val: '6400', unit: 'Wh' }], n('2026-12-17 12:00:00'));
+  assert.equal(live.made.todayKwh, 6.4);
+  const p = composePlan({ settings: settings(), now: n('2026-12-17 12:00:00'), today: [], yesterday: [], dayBefore: [], live: live.sample, forecast: null, location: null, weatherError: null, made: live.made });
+  assert.equal(p.made?.todayKwh, 6.4);
+  assert.equal(composePlan({ settings: settings(), now: n('2026-12-17 12:00:00'), today: [], yesterday: [], dayBefore: [], live: null, forecast: null, location: null, weatherError: null, made: countersOf([]) }).made, null);
+  // Plug states: only "offline" is offline.
+  const local = () => n('2026-12-17 15:20:00'), t = new MockTransport(local);
+  for (const [status, online] of [[0, true], [1, false], [2, true], [3, true], [4, true]] as const) {
+    const inv = new InverterClient({ call: async (a, q) => { const r = await t.call(a, q); if (a === 'queryCollectors') r.collector[0].status = status; return r; } }, () => 0, local);
+    assert.equal((await inv.devices())[0].plugs[0].online, online, `status ${status}`);
+  }
+  // Signed text must survive the trip unchanged.
+  assert.equal(pct("Ali's house (roof)!*"), 'Ali%27s%20house%20%28roof%29%21%2A');
+  assert.equal(new URL(`https://x.test/?a=${pct("Ali's house")}`).search, '?a=Ali%27s%20house');
+});
+
+test('fixes from the review: held-back panels, grid charging, a locked battery, midnight, appliances, switching inverter', async () => {
+  const P = await import('./planner.js'), { dateStr } = await import('./naive.js'), { detectLoads } = await import('./appliances.js'), { AlertCenter, evaluateAlerts } = await import('./alerts.js');
+  const mk = (date: string, f: (m: number) => Partial<import('./planner.js').Sample>, from = 0, to = 1440) => Array.from({ length: (to - from) / 5 }, (_, k) => { const m = from + k * 5; return { ts: n(`${date} 00:00:00`) + m * 60, pvW: 0, loadW: 300, battPct: 60, loadPct: null, gridV: 230, onBattery: true, ...f(m) } as import('./planner.js').Sample; });
+  const fc = (day0: number, days: number) => Array.from({ length: 24 * days }, (_, k) => { const h = k % 24; return { time: day0 + k * 3600, radiationWm2: h >= 8 && h <= 16 ? 700 : 0, cloudPct: 5, tempC: 15 }; });
+
+  // Panels held back on utility-first with a full battery are not weak panels.
+  const d0 = n('2026-12-10 00:00:00'), s5 = settings({ panelKw: 5, performanceRatio: 0.75 });
+  const idle = [0, 1, 2, 3, 4, 5, 6].map((d) => mk(dateStr(d0 + d * 86400), (m) => ({ pvW: m >= 480 && m < 1020 ? 150 : 0, battPct: 100, chargeW: 0, onBattery: false }))).reverse();
+  const now = d0 + 7 * 86400 + 6 * 3600;
+  assert.equal(P.learnYield(idle, fc(d0, 9), now).overall, null);
+  assert.equal(P.calibrate(idle, fc(d0, 9), s5, now), 1, 'nothing to judge by, so no verdict');
+  assert.equal(P.dayYield(idle[0], fc(d0, 9)), null);
+
+  // WAPDA that fills the battery is WAPDA too.
+  const charging = mk('2026-12-10', () => ({ onBattery: false, loadW: 400, chargeW: 816 }), 0, 360);
+  const rep = P.analyzeDay(charging, settings(), '2026-12-10');
+  assert.ok(Math.abs(rep.gridKwhEst - 7.3) < 0.15, `grid ${rep.gridKwhEst}`);
+  assert.equal(P.gridOf({ ...charging[0], pvW: 900 }), 400, 'not when the sun is doing the filling');
+
+  // Held on WAPDA until recharged: sunny hours still draw from WAPDA until then.
+  const t0 = n('2026-12-25 06:00:00'), hazy = Array.from({ length: 24 }, (_, k) => ({ time: t0 + k * 3600, radiationWm2: k >= 2 && k <= 10 ? 420 : 0, cloudPct: 60, tempC: 12 }));
+  const sim = P.simulate(t0, 30, hazy, new Array(24).fill(600), 1, settings({ panelKw: 3, batteryKwh: 5 }), 12, { returnPct: 97, locked: true });
+  const free = sim.findIndex((h) => h.gridW === 0);
+  assert.ok(free >= 4, `WAPDA carries the house until the battery is back up, not from the first sunny hour (freed at hour ${free})`);
+  assert.ok(sim.slice(0, free).every((h) => h.gridW === 600) && sim[free - 1].socPct >= 97);
+
+  // A stretch on WAPDA and a power cut that run through midnight are told whole.
+  const base = { settings: settings(), live: null, forecast: null, location: null, weatherError: null, dayBefore: [] };
+  const plan = composePlan({ ...base, now: n('2026-12-26 00:22:00'), yesterday: mk('2026-12-25', (m) => ({ onBattery: m < 19 * 60, battPct: 30 })), today: mk('2026-12-26', () => ({ onBattery: false, battPct: 30 }), 0, 25) });
+  const told = evaluateAlerts(plan, n('2026-12-26 00:22:00')).find((a) => a.key.startsWith('wapda-now'))!;
+  assert.match(told.text, /On WAPDA for 5\.[2-5] hours/);
+  const cut = composePlan({ ...base, now: n('2026-12-26 00:22:00'), yesterday: mk('2026-12-25', (m) => ({ gridV: m >= 23 * 60 ? 0 : 230 })), today: mk('2026-12-26', () => ({ gridV: 0 }), 0, 25) });
+  const out = evaluateAlerts({ ...cut, latest: { ...cut.latest!, gridUp: false } }, n('2026-12-26 00:22:00')).find((a) => a.key.startsWith('outage:'))!;
+  assert.equal(out.key, 'outage:2026-12-25 23:00', 'the same cut as before midnight, so it is not announced again');
+  assert.match(out.text, /went off at 23:00/);
+
+  // The reason for being on WAPDA follows the battery as it is now.
+  const recharged = composePlan({ ...base, now: n('2026-12-25 13:02:00'), yesterday: [], today: mk('2026-12-25', (m) => ({ onBattery: m < 120, battPct: m < 120 ? 26 : Math.min(90, 25 + (m - 120) / 8), pvW: m > 480 ? 1500 : 0 }), 0, 780) });
+  assert.ok(!/down to 90%/.test(recharged.hero.body), recharged.hero.body);
+
+  // Appliances: one that comes on at once and goes off in two halves is not "still running" all day.
+  const halves = mk('2026-12-10', (m) => ({ loadW: m >= 480 && m < 540 ? 1500 : m >= 540 && m < 600 ? 900 : 300 }));
+  const loads = detectLoads(halves);
+  assert.ok(loads.length >= 1 && loads.every((e) => !e.ongoing && e.kwh < 2.5), JSON.stringify(loads.map((e) => [e.start, e.end, e.kwh, e.ongoing])));
+  const still = detectLoads(mk('2026-12-10', (m) => ({ loadW: m >= 600 ? 1500 : 300 }), 0, 720));
+  assert.ok(still.some((e) => e.ongoing), 'one that really is still on is still called so');
+
+  // Switching inverter: an answer asked for before the switch is not kept as the new inverter's.
+  const local = () => n('2026-12-17 15:20:00'), t = new MockTransport(local);
+  let release: () => void = () => {}, calls = 0;
+  const inv = new InverterClient({ call: async (a, q) => { if (a === 'queryDeviceDataOneDay' && q!.date === '2026-12-10') { calls++; if (calls === 1) await new Promise<void>((r) => { release = r; }); } return t.call(a, q); } }, () => 0, local);
+  const slow = inv.history('2026-12-10');
+  await new Promise((r) => setTimeout(r, 20));
+  inv.forget(); release(); await slow;
+  await inv.history('2026-12-10');
+  assert.equal(calls, 2, 'asked again after the switch');
+  const center = new AlertCenter(), p1 = composePlan({ ...base, now: n('2026-12-25 12:00:00'), yesterday: [], today: [], setup: { 'Battery bulk voltage': '56.4' } });
+  await center.process(p1, n('2026-12-25 12:00:00'));
+  const fired = await center.process({ ...p1, settings: { ...p1.settings, device: 'other' }, watch: { ...p1.watch, setup: { 'Battery bulk voltage': '28.2' } } }, n('2026-12-25 12:15:00'));
+  assert.ok(!fired.some((e) => /setting was changed/.test(e.title)), 'another inverter, not a changed setting');
+
+  // A day the platform has nothing for is an empty day, not an error.
+  const none = new InverterClient({ call: async (a, q) => { if (a === 'queryDeviceDataOneDay') { const { ApiError } = await import('./transport.js'); throw new ApiError('queryDeviceDataOneDay: ERR_NO_RECORD'); } return t.call(a, q); } }, () => 0, local);
+  assert.deepEqual(await none.history('2026-06-01'), []);
+});

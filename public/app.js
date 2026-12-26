@@ -12,6 +12,15 @@ const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage full or blocked */ } },
 };
+
+// Opening: the full animation the first time, a brief one afterwards. Nothing else opens over it.
+const splashDone = new Promise((done) => {
+  const el = document.getElementById('splash');
+  if (!el) return done();
+  const full = !store.get('toured') && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!full) el.classList.add('quick');
+  setTimeout(() => { el.classList.add('gone'); setTimeout(() => { el.remove(); done(); }, 400); }, full ? 2300 : 650);
+});
 const cap = window.Capacitor;
 const isApp = !!cap?.isNativePlatform?.();
 const Push = isApp ? cap.Plugins?.Push : null;
@@ -46,19 +55,20 @@ const skChoice = () => `<div class="skcard" aria-hidden="true">${sk('64px', 26)}
 const skField = () => `<div class="skfield" aria-hidden="true">${sk('46%')}${sk('100%', 48)}</div>`;
 // New content fades in once, right after its grey shapes; routine refreshes do not flicker.
 function arrive() { document.body.classList.add('fresh'); setTimeout(() => document.body.classList.remove('fresh'), 520); }
+const readoutSkeleton = () => `<div class="rd-top">${sk('34px', 34)}<b>${sk('7em', 18)}</b></div><dl class="rd-nums">${[0, 1, 2].map(() => `<div>${sk('60%', 12)}${sk('80%', 20)}</div>`).join('')}</dl>`;
 const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
 const FILLED = ['week-title', 'week-body', 'usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'faults', 'device', 'readings', 'devices', 'set-power', 'set-battery', 'set-other', 'look-power', 'look-battery', 'look-other'];
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = flowSkeleton();
-  $('day-head').hidden = $('day-chart').hidden = false; $('day-chart').innerHTML = timelineSkeleton(); $('day-readout').hidden = true;
+  $('day-head').hidden = $('day-chart').hidden = false; $('day-chart').innerHTML = timelineSkeleton(); $('day-readout').hidden = false; $('day-readout').innerHTML = readoutSkeleton();
   $('day-wapda').innerHTML = skRows(2); $('day-loads').innerHTML = skRows(2); $('day-outages').innerHTML = skRows(1);
 }
 function skeletons() {
   $('use-block').hidden = $('sun-block').hidden = $('forecast-block').hidden = false;
   $('use-title').innerHTML = sk('62%', 26); $('use').innerHTML = flowSkeleton(); $('use-words').innerHTML = sk('72%'); $('use-details').innerHTML = '';
-  $('forecast').innerHTML = timelineSkeleton(); $('forecast-readout').textContent = '';
-  $('week-title').innerHTML = sk('70%', 24); $('week-body').innerHTML = sk('90%');
+  $('forecast').innerHTML = timelineSkeleton(); $('forecast-readout').innerHTML = readoutSkeleton();
+  $('week-title').innerHTML = sk('70%', 24); $('week-body').innerHTML = sk('90%'); $('week-name').innerHTML = sk('7em', 22);
   $('todo').innerHTML = skRows(2); $('sun').innerHTML = sk('100%', 38) + sk('100%', 38) + sk('100%', 38);
   $('week').innerHTML = [70, 110, 85, 140, 60, 120, 95].map((h) => sk('auto', h)).join('');
   $('review').innerHTML = `<ul class="review">${skRows(3)}</ul>`;
@@ -68,12 +78,19 @@ function skeletons() {
 // Talking to the server
 class SignedOut extends Error {}
 class Unreachable extends Error {}
+/** The answer to a question asked of another account or another inverter: nobody is waiting for it any more. */
+class Stale extends Error {}
+// Raised at each sign-out and each change of inverter.
+let epoch = 0;
+const within = (ms) => { if (AbortSignal.timeout) return AbortSignal.timeout(ms); const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }; // older phones
 async function api(path, { method = 'GET', body, timeout = 25000 } = {}) {
   let res;
+  const asked = epoch;
   try {
-    res = await fetch(BASE + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: session ? { Authorization: `Bearer ${session}` } : {}, signal: AbortSignal.timeout(timeout) });
-  } catch { throw new Unreachable("Can't reach the planner."); }
+    res = await fetch(BASE + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: session ? { Authorization: `Bearer ${session}` } : {}, signal: within(timeout) });
+  } catch { if (asked !== epoch) throw new Stale(); throw new Unreachable("Can't reach the planner."); }
   const out = await res.json().catch(() => ({}));
+  if (asked !== epoch) throw new Stale();
   if (res.status === 401) throw new SignedOut(out.error);
   if (!res.ok) throw new Error(out.error || `The planner answered with error ${res.status}.`);
   return out;
@@ -163,6 +180,7 @@ function renderNow() {
         ['Battery', l.battPct == null ? `No level from the inverter${volts(l.battV)}` : `${l.battEst ? 'about ' : ''}${Math.round(l.battPct)}%${volts(l.battV)}${batt}${l.battEst ? ' (level judged from its voltage)' : ''}`],
         ['WAPDA', l.gridUp === false ? 'Off (load-shedding)' : l.gridW >= 15 ? `${watts(l.gridW)}${volts(l.gridV, 0)}` : l.exportW >= 15 ? `Getting ${watts(l.exportW)} from you${volts(l.gridV, 0)}` : l.gridUp ? `Available, not in use${volts(l.gridV, 0)}` : 'Not in use'],
       ]),
+      ...(plan.made?.todayKwh != null ? [['Made today', `${plan.made.todayKwh.toFixed(1)} kWh, by the inverter's own count`]] : []),
       ['Reading taken', `${hm(l.ts.slice(11, 16))}${l.ts.slice(0, 10) === plan.generatedAt.slice(0, 10) ? '' : `, ${dayName(l.ts)}`}`],
     ].map(([k, v]) => row(k, nb(v))).join('');
   }
@@ -183,14 +201,19 @@ function renderNow() {
 }
 
 // All time: what the panels made over the months, and their best day.
-let records = null, recordsFor = '';
+let records = null, recordsFor = '', recordsBusy = false;
+const recordsKey = () => `${session}|${plan?.settings?.device ?? ''}|${plan?.plantName ?? ''}`;
+function clearRecords() { records = null; recordsFor = ''; recordsBusy = false; for (const id of ['rec-title', 'rec-body', 'rec-months', 'rec-month', 'rec-table']) $(id).textContent = ''; $('rec-verdict').hidden = true; }
 async function loadRecords() {
-  const who = plan?.plantName ?? '';
+  if (!plan) return;
+  const who = recordsKey();
   if (records && recordsFor === who) return drawRecords();
-  $('rec-title').innerHTML = sk('64%', 26); $('rec-body').innerHTML = sk('80%'); $('rec-table').innerHTML = skRows(4); $('rec-month').textContent = '';
+  if (recordsBusy) return;
+  recordsBusy = true;
+  $('rec-title').innerHTML = sk('64%', 26); $('rec-body').innerHTML = sk('80%'); $('rec-table').innerHTML = [7, 5, 8, 6].map((w) => `<div><dt>${sk('6em')}</dt><dd>${sk(`${w}em`)}</dd></div>`).join(''); $('rec-month').textContent = '';
   $('rec-months').innerHTML = [50, 70, 95, 120, 130, 125, 110, 90, 70, 50, 40, 45].map((h) => sk('auto', h)).join('');
-  try { records = await api('/api/records'); recordsFor = who; drawRecords(); }
-  catch (e) { if (e instanceof SignedOut) return signedOut(e.message); $('rec-title').textContent = 'No long-term history'; $('rec-body').textContent = e.message; $('rec-months').innerHTML = $('rec-table').innerHTML = ''; }
+  try { records = await api('/api/records'); recordsFor = who; recordsBusy = false; drawRecords(); }
+  catch (e) { recordsBusy = false; if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message); $('rec-title').textContent = 'No long-term history'; $('rec-body').textContent = e.message; $('rec-months').innerHTML = $('rec-table').innerHTML = ''; }
 }
 function drawRecords() {
   const r = records, kwh = (v) => `${v.toFixed(v < 100 ? 1 : 0)} kWh`, long = (d) => dateFmt(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), mon = (ym, o = { month: 'long', year: 'numeric' }) => dateFmt(`${ym}-01`, o);
@@ -216,6 +239,8 @@ function drawRecords() {
     ['Lowest day', `${kwh(low[1])}, ${dateFmt(low[0], { day: 'numeric', month: 'long', year: 'numeric' })}`],
     ['Last 30 days', `about ${kwh(avg)} a day`],
     [r.totalKwh ? 'Made since it was installed' : 'Made in these months', `${kwh(all)}${tariff ? `, worth about ${rs(all * tariff)}` : ''}`],
+    ...(r.made?.monthKwh != null ? [['This month, by the inverter', kwh(r.made.monthKwh)]] : []),
+    ...(r.made?.yearKwh != null ? [['This year, by the inverter', `${kwh(r.made.yearKwh)}${tariff ? `, worth about ${rs(r.made.yearKwh * tariff)}` : ''}`]] : []),
     ['History starts', dateFmt(r.since, { day: 'numeric', month: 'long', year: 'numeric' })],
   ].map(([k, v]) => row(k, nb(v))).join('');
 }
@@ -279,6 +304,7 @@ function renderDays() {
     return `<button aria-pressed="${otherWeek ? otherDay?.date === d.date : !otherDay && i === dayIndex}" data-i="${i}" data-date="${d.date}" aria-label="${esc(otherWeek ? dateFmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' }) : dayName(d.date))}${d.weather ? `, ${esc(d.weather.sky.toLowerCase())}` : ''}: used ${d.loadKwh.toFixed(1)} kilowatt hours, ${d.gridKwh.toFixed(1)} from WAPDA">
       ${dayIcon(d.weather)}<span class="bar">${grid > 0.05 ? `<i class="grid k-wapda" style="height:${(grid / max) * 100}%"></i>` : ''}<i class="own" style="height:${(own / max) * 100}%"></i></span><span class="day">${dateFmt(d.date, { weekday: 'short' })}</span></button>`;
   }).join('');
+  if (tab === 'days' && subs.days === 'records' && !(records && recordsFor === recordsKey())) loadRecords(); // reopened on this page, or another inverter since
   $('week').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     if (otherWeek) { setSub('days', 'day'); return openDay(b.dataset.date); }
     dayIndex = +b.dataset.i; otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked; setSub('days', 'day');
@@ -323,29 +349,34 @@ async function stepWeek(by) {
   if (to >= today) { otherWeek = null; return renderDays(); }
   $('week-title').innerHTML = sk('70%', 24); $('week-body').innerHTML = sk('90%'); $('week').innerHTML = [70, 110, 85, 140, 60, 120, 95].map((h) => sk('auto', h)).join('');
   $('week-prev').disabled = $('week-next').disabled = true;
-  try { otherWeek = await api(`/api/week?end=${to}`, { timeout: 90000 }); arrive(); } catch (err) { if (err instanceof SignedOut) return signedOut(err.message); $('week-prev').disabled = false; renderDays(); $('week-body').textContent = err.message; return; }
+  try { otherWeek = await api(`/api/week?end=${to}`, { timeout: 90000 }); arrive(); } catch (err) { $('week-prev').disabled = false; if (err instanceof Stale) return; if (err instanceof SignedOut) return signedOut(err.message); renderDays(); $('week-body').textContent = err.message; return; }
   $('week-prev').disabled = false;
   renderDays();
 }
 $('week-prev').addEventListener('click', () => stepWeek(-1));
 $('week-next').addEventListener('click', () => stepWeek(1));
 
+let pendingDay = null, dayAsk = 0;
 async function openDay(date) {
   skeletonDay();
   $('day-pick').value = date;
-  try { otherDay = await api(`/api/day?date=${encodeURIComponent(date)}`, { timeout: 60000 }); delete $('day-chart').dataset.picked; arrive(); renderDays(); } catch (err) {
+  pendingDay = date;
+  const mine = ++dayAsk;
+  try { const got = await api(`/api/day?date=${encodeURIComponent(date)}`, { timeout: 60000 }); if (mine !== dayAsk) return; otherDay = got; pendingDay = null; delete $('day-chart').dataset.picked; arrive(); renderDays(); } catch (err) {
+    if (mine !== dayAsk) return;
+    pendingDay = null;
     if (err instanceof SignedOut) signedOut(err.message); else { otherDay = null; renderDays(); $('day-facts').textContent = err.message; }
   }
 }
 // The arrows walk through any day, not only the last seven.
 function stepDay(by) {
   if (!plan) return;
-  const cur = (otherDay ?? plan.days[dayIndex ?? plan.days.length - 1]).date, d = noon(cur);
+  const cur = pendingDay ?? (otherDay ?? plan.days[dayIndex ?? plan.days.length - 1]).date, d = noon(cur);
   d.setUTCDate(d.getUTCDate() + by);
   const date = d.toISOString().slice(0, 10), i = plan.days.findIndex((x) => x.date === date);
   if (date > plan.generatedAt.slice(0, 10) || date < '2015-01-01') return;
   delete $('day-chart').dataset.picked;
-  if (i >= 0) { dayIndex = i; otherDay = null; $('day-pick').value = ''; renderDays(); } else openDay(date);
+  if (i >= 0) { dayAsk++; pendingDay = null; dayIndex = i; otherDay = null; $('day-pick').value = ''; renderDays(); } else openDay(date);
 }
 $('day-prev').addEventListener('click', () => stepDay(-1));
 $('day-next').addEventListener('click', () => stepDay(1));
@@ -459,7 +490,11 @@ $('faults').addEventListener('click', async (e) => {
   setTimeout(() => { if (b.isConnected) b.textContent = 'Copy the details for an expert'; }, 5000);
 });
 const row = (k, v) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`;
-function renderInverter() {
+let invDirty = false;
+function renderInverter() { invDirty = false; drawInverter(); lockControls(); }
+// Redraw now, or as soon as the person has finished choosing.
+const drawSoon = () => { if (busyChoosing()) invDirty = true; else renderInverter(); };
+function drawInverter() {
   header();
   renderDevices();
   if (!inv) {
@@ -504,10 +539,10 @@ async function readValues(list, mine, again = false) {
     if (c.asking || (!again && c.value !== undefined)) continue;
     c.asking = true;
     let v;
-    try { v = (await api(`/api/control?id=${encodeURIComponent(c.id)}`, { timeout: 60000 })).value; } catch (e) { c.asking = false; if (e instanceof SignedOut) return signedOut(e.message); v = c.value ?? null; }
+    try { v = (await api(`/api/control?id=${encodeURIComponent(c.id)}`, { timeout: 60000 })).value; } catch (e) { c.asking = false; if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message); v = c.value ?? null; }
     c.asking = false;
     if (inv !== mine) return;
-    if (v !== c.value && !(v === null && c.value != null)) { c.value = v; if (!busyChoosing()) renderInverter(); }
+    if (v !== c.value && !(v === null && c.value != null)) { c.value = v; drawSoon(); }
   }
   if (inv === mine) remember();
 }
@@ -520,7 +555,7 @@ async function loadInverter(force = false) {
   let got;
   try { got = await api('/api/inverter', { timeout: 60000 }); } catch (e) {
     if (inv) inv.loading = false;
-    if (e instanceof SignedOut) return signedOut(e.message);
+    if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message);
     if (!inv) { invError = e.message; renderInverter(); }
     return;
   }
@@ -529,7 +564,7 @@ async function loadInverter(force = false) {
   for (const c of got.controls ?? []) { const was = inv?.controls?.find((x) => x.id === c.id); if (was && was.value != null) c.value = was.value; }
   if (!inv) arrive();
   inv = got;
-  if (!busyChoosing()) renderInverter();
+  drawSoon();
   const mine = inv, c = power(), open = GROUPS.includes(subs.inverter) ? inGroup(subs.inverter) : [], rest = (inv.controls ?? []).filter((x) => x.options.length !== 1);
   // The header's answer first, then the page that is open, then what can be changed, then the rest.
   await readValues([...new Set([...(c ? [c] : []), ...open, ...rest.filter((x) => x.level), ...rest])], mine, true);
@@ -549,15 +584,19 @@ function renderSwitcher() {
 }
 async function switchTo(key) {
   try { await api('/api/device', { method: 'PUT', body: { key }, timeout: 60000 }); } catch (err) {
-    if (err instanceof SignedOut) return signedOut(err.message);
+    if (err instanceof Stale) return; if (err instanceof SignedOut) return signedOut(err.message);
     devError = err.message; devices = null; renderDevices(); return renderSwitcher();
   }
   // Everything on screen belongs to the other inverter: start again.
-  plan = null; inv = null; devices = null; otherDay = null; otherWeek = null; dayIndex = null; store.set('plan', null); store.set('inv', null);
+  epoch++; loading = false; loadAgain = false; changing = false;
+  plan = null; inv = null; devices = null; otherDay = null; otherWeek = null; dayIndex = null; pendingDay = null; store.set('plan', null); store.set('inv', null);
+  clearRecords();
   if ($('devs').open) $('devs').close();
   render(); renderInverter(); feedWidget();
   await Promise.all([load(true), loadInverter(), loadDevices()]);
 }
+document.addEventListener('focusout', (e) => { if (invDirty && e.target.matches?.('.setlist select')) setTimeout(() => { if (invDirty && !busyChoosing()) renderInverter(); }, 0); });
+$('confirm').addEventListener('close', () => setTimeout(() => { if (invDirty && !busyChoosing()) renderInverter(); }, 0));
 $('plant-btn').addEventListener('click', () => { renderSwitcher(); $('devs').showModal(); loadDevices(true).then(renderSwitcher); });
 $('devs-close').addEventListener('click', () => $('devs').close());
 $('devs-add').addEventListener('click', () => { $('devs').close(); setSub('inverter', 'devices', false); show('inverter'); $('add-plug').open = true; });
@@ -575,7 +614,7 @@ function renderDevices() {
 }
 async function loadDevices(force = false) {
   if (devices && !force) return;
-  try { devices = (await api('/api/devices', { timeout: 60000 })).plants; devError = ''; } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); devError = e.message; }
+  try { devices = (await api('/api/devices', { timeout: 60000 })).plants; devError = ''; } catch (e) { if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message); devError = e.message; }
   renderDevices();
 }
 $('devices').addEventListener('click', (e) => { const b = e.target.closest('button[data-key]'); if (b) { b.disabled = true; switchTo(b.dataset.key); } });
@@ -588,7 +627,8 @@ $('plug-form').addEventListener('submit', async (ev) => {
     ev.target.reset(); msg.className = 'formerror good'; msg.textContent = 'Added. A new plug can take 15 minutes to show its inverter.';
     await loadDevices(true);
   } catch (e) {
-    if (e instanceof SignedOut) return signedOut(e.message);
+    $('plug-go').disabled = false;
+    if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message);
     msg.textContent = e instanceof Unreachable ? 'No answer. The plug may still have been added: look at the list in a minute.' : e.message;
   }
   $('plug-go').disabled = false;
@@ -601,9 +641,11 @@ function confirmFirst(title, body, yes) {
 }
 $('confirm-yes').addEventListener('click', () => $('confirm').close('yes'));
 $('confirm-no').addEventListener('click', () => $('confirm').close(''));
+let changing = false;
+const lockControls = () => { if (changing) document.querySelectorAll('#power button,.setlist select').forEach((b) => { b.disabled = true; }); };
 async function change(id, value) {
   const c = inv?.controls?.find((x) => x.id === id), o = c?.options.find((x) => x.value === value), msg = $('ctl-msg');
-  if (!o || o.value === c.value) return;
+  if (!o || o.value === c.value || changing) return;
   const name = optionName(c, o), m = c.kind === 'power' ? MODES[o.mode] : null;
   const was = chosen(c) ? optionName(c, chosen(c)) : 'unknown';
   const risk = c.role === 'return' ? 'A lower value lets the battery take over sooner after a spell on WAPDA. If the inverter starts switching back and forth, set it higher again.'
@@ -614,19 +656,23 @@ async function change(id, value) {
     ? [`Change “${title(c)}”?`, `From ${was} to ${name}. ${risk}`, `Set to ${name}`]
     : [c.kind === 'power' && c === power() ? `Switch to ${name}?` : `Change to “${name}”?`, `${m ? m.ask : c.kind === 'charge' && o.mode && o.mode !== 'solaronly' ? 'Charging from WAPDA adds to your bill.' : 'This changes the setting on the inverter itself.'}${c.kind === 'power' ? ' Lights may flicker for a moment.' : ''}`, c.kind === 'power' ? `Switch to ${name}` : 'Change it'];
   if (!(await confirmFirst(...ask))) return renderInverter();
-  document.querySelectorAll('#power button,.setlist select').forEach((b) => { b.disabled = true; });
+  changing = true; lockControls();
+  // The list may be replaced by a fresh one while the inverter is being told: the answer goes on the control as it is then.
+  const now = () => inv?.controls?.find((x) => x.id === id);
   msg.className = 'note'; msg.textContent = 'Telling the inverter. This can take up to a minute.';
   try {
     const r = await api('/api/control', { method: 'PUT', body: { id, value }, timeout: 115000 });
-    c.value = r.confirmed ? r.value : null; remember();
+    const cur = now(); if (cur) cur.value = r.confirmed ? r.value : null; remember();
     msg.textContent = r.confirmed ? `Done. The inverter is now set to ${name}.` : 'The inverter has not answered yet, so the change may or may not have worked. Look again in a minute.';
-    if (!r.confirmed) inv.at = 0;
+    if (!r.confirmed && inv) inv.at = 0;
   } catch (e) {
-    if (e instanceof SignedOut) return signedOut(e.message);
+    changing = false;
+    if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message);
     msg.className = 'formerror';
     msg.textContent = e instanceof Unreachable ? 'No answer. The change may still have worked: look again in a minute.' : e.message;
-    if (e instanceof Unreachable) inv.at = 0;
+    if (e instanceof Unreachable && inv) inv.at = 0;
   }
+  changing = false;
   renderInverter();
 }
 $('power').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) change(b.dataset.id, b.dataset.value); });
@@ -636,6 +682,7 @@ $('go-switch').addEventListener('click', () => { setSub('inverter', 'power', fal
 // Alerts and phone push
 function alertsHeadline() {
   const day = plan?.generatedAt.slice(0, 10), today = alerts.filter((a) => a.key !== 'test' && a.at.slice(0, 10) === day).length;
+  if (!alertsLoaded) return { title: 'Checking for alerts', body: '' };
   return today ? { title: `${today} alert${today > 1 ? 's' : ''} today`, body: '' } : { title: 'No alerts today', body: 'You will hear when WAPDA takes over, the battery runs low or the inverter is overloaded.' };
 }
 function renderAlerts() {
@@ -713,7 +760,7 @@ async function ask(text) {
     const r = await api('/api/ask', { method: 'POST', body: { question: q, history: chat }, timeout: 120000 });
     a.innerHTML = esc(r.answer).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
     chat = [...chat, { role: 'user', content: q }, { role: 'assistant', content: r.answer }].slice(-6);
-  } catch (e) { a.classList.add('err'); a.textContent = e.message || 'Sign in again to do that.'; }
+  } catch (e) { if (!(e instanceof Stale)) { a.classList.add('err'); a.textContent = e.message || 'Sign in again to do that.'; } }
   $('ask-send').disabled = false;
 }
 
@@ -745,16 +792,18 @@ function show(name) {
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
 
 // Loading. The last good answer is kept, so the app still opens without internet.
+let loadAgain = false;
 async function load(force = false) {
-  if (loading) return;
+  if (loading) { if (force) loadAgain = true; return; }
   loading = true;
   $('refresh').setAttribute('aria-busy', 'true');
   try {
     const p = await api(`/api/plan${force ? '?refresh=1' : ''}`);
     if (!p.hero) trouble = { title: 'Update the planner', body: 'The planner is older than this app and needs updating.' };
-    else { if (!plan) arrive(); plan = p; trouble = null; store.set('plan', JSON.stringify(p)); if (!store.get('toured') && tab === 'now') setTimeout(() => tour(0), 700); }
+    else { if (!plan) arrive(); plan = p; trouble = null; store.set('plan', JSON.stringify(p)); if (!store.get('toured') && tab === 'now') splashDone.then(() => setTimeout(() => tour(0), 500)); }
   } catch (e) {
-    if (e instanceof SignedOut) signedOut(e.message);
+    if (e instanceof Stale) { /* another account or inverter by now */ }
+    else if (e instanceof SignedOut) signedOut(e.message);
     else {
       if (!plan) { try { plan = JSON.parse(store.get('plan') || 'null'); } catch { plan = null; } }
       const seen = plan ? ` This is what it last sent, at ${hm(plan.generatedAt.slice(11, 16))} on ${dateFmt(plan.generatedAt, { day: 'numeric', month: 'long' })}.` : '';
@@ -763,6 +812,7 @@ async function load(force = false) {
         : { title: "Can't read the inverter", body: `${e.message}.${seen}`.replace(/\.\.+/g, '.') };
     }
   } finally { loading = false; $('refresh').removeAttribute('aria-busy'); }
+  if (loadAgain) { loadAgain = false; return load(true); } // asked for while this one was on its way: its answer was already old
   render();
 }
 // Readings every time; the inverter's settings and faults when asked for, and every ten minutes besides.
@@ -773,7 +823,10 @@ $('refresh').addEventListener('click', () => refresh(true));
 async function openSettings() {
   const f = $('settings-form');
   $('settings-msg').textContent = ''; $('guess-note').hidden = true; $('loc-note').textContent = ''; setSub('settings', 'system');
-  // Open at once with grey fields; the values arrive a moment later.
+  // Open at once with grey fields; the values arrive a moment later. Nothing can be saved until they have.
+  f.reset(); $('settings-save').querySelector('button').disabled = true;
+  const bare = !!plan?.system && !plan.system.battery;
+  f.elements.batteryKwh.closest('label').hidden = bare;
   f.classList.add('loading');
   if (!$('settings').open) $('settings').showModal();
   $('settings').scrollTop = 0;
@@ -789,8 +842,9 @@ async function openSettings() {
     }
     const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0]);
     $('guess-note').hidden = !exact.length && !rough.length;
+    $('settings-save').querySelector('button').disabled = false;
     $('guess-note').textContent = `${exact.length ? `Filled in from your inverter: ${list(exact)}. ` : ''}${rough.length ? `Estimated from your last few days of readings: ${list(rough)}. Correct ${rough.length > 1 ? 'them' : 'it'} if you know the real size. ` : ''}Save to use ${exact.length + rough.length > 1 ? 'them' : 'it'}.`;
-  } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); $('settings-msg').textContent = e.message; }
+  } catch (e) { if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message); $('settings-msg').textContent = e.message; }
   f.classList.remove('loading');
 }
 // One tap from the headline: find the phone, store the rough area, fetch the forecast.
@@ -803,7 +857,7 @@ function locateAndSave() {
       const { suggested: _s, ...mine } = await api('/api/settings');
       await api('/api/settings', { method: 'PUT', body: { ...mine, latitude: +p.coords.latitude.toFixed(2), longitude: +p.coords.longitude.toFixed(2) } });
       await load(true);
-    } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); say(e.message); }
+    } catch (e) { if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message); say(e.message); }
   }, (e) => { say(e.code === 1 ? 'Location is blocked. Allow it for Knox Solar in your phone settings, or type your city in settings.' : 'Could not find your location. Type your city in settings instead.'); }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
 }
 // The phone's own position gives a better weather forecast than a city name. Only the rough area is kept.
@@ -864,10 +918,11 @@ $('settings-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const v = Object.fromEntries(new FormData(ev.target)), num = (x) => (x === '' || x == null ? null : Number(x));
   if (!(num(v.panelKw) > 0)) { $('settings-msg').textContent = 'Enter the size of your panels in kW.'; return; }
-  if (!(num(v.batteryKwh) > 0)) { $('settings-msg').textContent = 'Enter the size of your battery in kWh.'; return; }
+  const bare = !!plan?.system && !plan.system.battery;
+  if (!bare && !(num(v.batteryKwh) > 0)) { $('settings-msg').textContent = 'Enter the size of your battery in kWh.'; return; }
   const body = { city: v.city, performanceRatio: (num(v.performanceRatioPct) ?? 75) / 100 };
   for (const k of ['panelKw', 'batteryKwh', 'inverterKw', 'batteryFloorPct', 'overloadPct', 'tariffPerKwh', 'latitude', 'longitude']) body[k] = num(v[k]);
-  try { await api('/api/settings', { method: 'PUT', body }); $('settings').close(); await load(true); } catch (e) { $('settings-msg').textContent = e.message || 'Sign in again to do that.'; }
+  try { await api('/api/settings', { method: 'PUT', body }); $('settings').close(); await load(true); } catch (e) { if (e instanceof Stale) return; $('settings-msg').textContent = e.message || 'Sign in again to do that.'; }
 });
 $('open-settings').addEventListener('click', openSettings);
 document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setSub(seg.dataset.group, b.dataset.sub); }));
@@ -893,6 +948,8 @@ async function forgetPhone() {
 
 // Signing in
 function signedOut(message = '') {
+  epoch++; loading = false; loadAgain = false; changing = false; pendingDay = null;
+  clearRecords(); $('settings-form').reset(); $('week-prev').disabled = false; $('plug-go').disabled = false;
   session = ''; plan = null; alerts = []; chat = []; trouble = null; dayIndex = null; inv = null; invError = ''; otherDay = null; otherWeek = null; devices = null; devError = ''; alertsLoaded = false;
   Object.assign(push, { server: null, phone: null, error: '', checked: false });
   for (const k of ['session', 'plan', 'inv', 'lastAlertId', 'tab']) store.set(k, null);
@@ -906,7 +963,7 @@ function signedOut(message = '') {
   $('login-msg').textContent = message;
   joining(false);
   $('own-server').hidden = !isApp;
-  if (!$('login').open) $('login').showModal();
+  splashDone.then(() => { if (!session && !$('login').open) $('login').showModal(); });
 }
 function address(input) {
   let v = String(input ?? '').trim();
@@ -961,14 +1018,20 @@ async function start() {
     document.addEventListener('visibilitychange', () => { if (!session) return; if (document.hidden) feedWidget(); else { refresh(); loadPush(); } });
   }
   feedWidget();
-  try { health = await api('/api/health'); } catch { health = {}; }
-  $('ask-tab').hidden = !health.ai || session === 'demo';
-  placeBubble();
   $('account-row').hidden = session === 'demo'; $('demo-row').hidden = session !== 'demo';
-  const last = store.get('tab');
-  show(['days', 'alerts', 'inverter'].includes(last) || (last === 'ask' && health.ai) ? last : 'now');
   // What this phone last knew about the inverter is shown at once, and checked in the background.
   if (!inv && session !== 'demo') { try { const kept = JSON.parse(store.get('inv') || 'null'); if (kept?.device) { kept.at = 0; kept.loading = false; for (const c of kept.controls ?? []) c.asking = false; inv = kept; } } catch { /* start without it */ } }
+  // The page is drawn at once, with grey shapes where the numbers will be; what the server offers is asked meanwhile.
+  const last = store.get('tab'), opened = ['days', 'alerts', 'inverter'].includes(last) ? last : 'now';
+  show(opened);
+  const asked = session;
+  api('/api/health').then((h) => h, () => ({})).then((h) => {
+    if (session !== asked) return;
+    health = h;
+    $('ask-tab').hidden = !health.ai || session === 'demo';
+    placeBubble();
+    if (last === 'ask' && health.ai && session !== 'demo' && tab === opened) show('ask');
+  });
   await Promise.all([refresh(), loadPush()]);
 }
 if (session) start(); else signedOut();

@@ -11,6 +11,15 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-state="waiting">
+<div id="splash" aria-hidden="true">
+  <svg viewBox="0 0 120 120" width="148" height="148">
+    <g class="sp-rays"><path d="M60 12v12M26.5 25.5l8.5 8.5M93.5 25.5l-8.5 8.5M12 58h12M108 58H96"/></g>
+    <path class="sp-sun" d="M36 58a24 24 0 0 1 48 0Z"/>
+    <path class="sp-tank" d="M16 88v22a6 6 0 0 0 6 6h76a6 6 0 0 0 6-6V76H82c-12 0-18 12-34 12Z"/>
+  </svg>
+  <b>Knox Solar</b>
+  <span>Sun, battery or WAPDA, at a glance</span>
+</div>
 <div class="appbar" id="appbar">
   <div class="wrap topline">
     <button type="button" class="plantbtn" id="plant-btn" aria-label="Choose an inverter"><svg class="home" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg><span class="plant" id="plant">Knox Solar</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
@@ -165,6 +174,7 @@
       <h3>Your account</h3>
       <p>Your Knox login and readings are stored encrypted so the server can watch your inverter and send alerts. They are removed after 90 days without use.</p>
       <div class="buttons"><button type="button" class="text" id="sign-out">Sign out</button><button type="button" class="text danger" id="delete-account">Delete my data</button></div>
+      <p class="fine"><a href="https://knox-solar.vercel.app/privacy.html" target="_blank" rel="noopener">How your data is handled</a></p>
     </section>
     <section class="account"><h3>New here?</h3><p>A short walk through the app, one tap at a time.</p><div class="buttons"><button type="button" class="text" id="tour-again">Show me around</button></div></section>
     <section class="account" id="demo-row" hidden><h3>This is the demo</h3><p>The house and its readings are made up.</p><div class="buttons"><button type="button" class="text" id="leave-demo">Sign in with Knox</button></div></section>
@@ -206,6 +216,7 @@
     <div class="buttons"><button type="submit" class="solid" id="login-go">Sign in</button><button type="button" class="text" id="try-demo">Try the demo</button></div>
     <p>New inverter, not in the Knox app yet? <button type="button" class="text inline" id="to-join">Create an account</button></p>
     <p class="fine">Knox Solar is an independent app. It is not made or endorsed by Knox. Your login goes to this app's server, which checks it with Knox and keeps it encrypted to send you alerts. You can delete it at any time in settings.</p>
+    <p class="fine"><a href="https://knox-solar.vercel.app/privacy.html" target="_blank" rel="noopener">How your data is handled</a></p>
     <details id="own-server" hidden><summary>Use my own server</summary><label>Server address<input name="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="knox-solar.vercel.app"></label></details>
   </form>
   <form id="join-form" novalidate hidden>

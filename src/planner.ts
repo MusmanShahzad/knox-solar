@@ -121,7 +121,13 @@ export interface Sample {
 export interface ReturnRule { returnPct: number; locked: boolean }
 
 /** Watts from WAPDA. Models that only report a mode run the whole house from it in line mode. */
-export const gridOf = (s: Sample): number => s.gridW ?? (s.onBattery ? 0 : s.loadW);
+export const gridOf = (s: Sample): number => {
+  if (s.gridW != null) return s.gridW;
+  if (s.onBattery) return 0;
+  // What charges the battery beyond what the sun gives also comes from WAPDA.
+  const filling = Math.max(0, (s.chargeW ?? 0) - s.pvW);
+  return s.loadW + (filling > 60 ? filling : 0);
+};
 
 /** Hours each sample "owns": until the next sample, capped. */
 export function durationsH(samples: Sample[]): number[] {
@@ -430,7 +436,7 @@ export function weatherOf(fc: HourForecast[], date: string): DayWeather | null {
 }
 
 /** A full battery makes the inverter hold the panels back, so what they give then says nothing about the sun. */
-const heldBack = (p: Sample) => !p.pvOnly && p.onBattery && !p.exportW && (p.battPct ?? 0) >= 96 && (p.chargeW ?? 0) < 60;
+const heldBack = (p: Sample) => !p.pvOnly && !p.exportW && (p.battPct ?? 0) >= 96 && (p.chargeW ?? 0) < 60;
 
 /**
  * What these panels really give per unit of sunshine, learned from their own recent days: watts per W/m², for each hour of
@@ -475,7 +481,8 @@ export function dayYield(day: Sample[], fc: HourForecast[]): number | null {
 /** Are the panels giving less in the same sunshine than they used to? Needs a couple of weeks of its own history. */
 export interface PanelHealth { days: number; recent: number | null; usual: number | null; dropPct: number | null }
 export function panelHealth(perf: Array<[string, number]>): PanelHealth {
-  const v = [...perf].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-90), last = v.slice(-3).map((x) => x[1]), before = v.slice(0, -3).map((x) => x[1]).sort((a, b) => b - a);
+  // Six weeks at most: over a longer time the sun's own height changes what tilted panels give, and that is not dust.
+  const v = [...perf].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-45), last = v.slice(-3).map((x) => x[1]), before = v.slice(0, -3).map((x) => x[1]).sort((a, b) => b - a);
   if (last.length < 3 || before.length < 5) return { days: v.length, recent: null, usual: null, dropPct: null };
   // "Usual" is what they gave on their better days: the top third, which dust has not touched.
   const top = before.slice(0, Math.max(2, Math.ceil(before.length / 3))), usual = top.reduce((a, b) => a + b, 0) / top.length, recent = [...last].sort((a, b) => a - b)[1];
@@ -498,6 +505,7 @@ export function calibrate(days: Sample[][], fc: HourForecast[], s: EnergySetting
   for (const day of days) {
     const dt = durationsH(day);
     day.forEach((p, i) => {
+      if (heldBack(p)) return; // panels the inverter is holding back say nothing about the panels
       const k = floorHour(p.ts);
       const e = actual.get(k) ?? { wh: 0, h: 0 };
       e.wh += p.pvW * dt[i]; e.h += dt[i];
@@ -551,7 +559,14 @@ export function simulate(now: Naive, socNow: number, fc: HourForecast[], profile
     const load = profile[hourOf(slot)];
     const net = pv - load;
     let gridW = 0, spareW = 0;
-    if (net >= 0) {
+    if (locked) {
+      // Held on WAPDA until the battery has charged back up: the sun fills it, WAPDA carries the house.
+      const chargeWh = pv * frac * CHARGE_EFF, roomWh = ((100 - soc) / 100) * battWh, stored = Math.min(chargeWh, roomWh);
+      soc += (stored / battWh) * 100;
+      spareW = (chargeWh - stored) / CHARGE_EFF / frac;
+      gridW = load;
+      if (!rule || soc >= rule.returnPct) locked = false;
+    } else if (net >= 0) {
       const chargeWh = net * frac * CHARGE_EFF;
       const roomWh = ((100 - soc) / 100) * battWh;
       const stored = Math.min(chargeWh, roomWh);
@@ -560,7 +575,7 @@ export function simulate(now: Naive, socNow: number, fc: HourForecast[], profile
       spareW = (chargeWh - stored) / CHARGE_EFF / frac;
     } else {
       const needWh = -net * frac;
-      const availWh = locked ? 0 : (Math.max(0, soc - floor) / 100) * battWh;
+      const availWh = (Math.max(0, soc - floor) / 100) * battWh;
       const drawn = Math.min(needWh / DISCHARGE_EFF, availWh);
       if (rule && drawn >= availWh && needWh / DISCHARGE_EFF > availWh) locked = true; // reached the reserve: stays on WAPDA until recharged
       soc -= (drawn / battWh) * 100;

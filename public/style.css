@@ -399,7 +399,7 @@ body.touring{overflow:hidden}
 .months button i{display:block;width:70%;max-width:26px;border-radius:6px 6px 2px 2px;background:var(--sun)}
 .months button b{font-size:.72rem;font-weight:600;color:var(--ink)}
 .months button[aria-pressed=true]{background:var(--glaze);color:var(--ink)}
-.months .sk{flex:1 0 20px}
+.months .skel{flex:1 0 20px;align-self:flex-end;margin:0}
 
 .verdict.good{border-color:var(--tank)}
 .verdict.bad{border-color:var(--brick);border-width:2px}
@@ -536,3 +536,27 @@ body.touring{overflow:hidden}
 .chart .tpill .g-cloud{fill:#AEBBC9}.chart .tpill .g-cloud.wet{fill:#8FA0B3}
 .chart .tpill{transition:transform .12s ease-out}
 @media (prefers-reduced-motion:reduce){.chart .tpill{transition:none}}
+
+/* Opening: the mark draws itself, then gives way to the app */
+#splash{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:#1B3A8C;color:#fff;pointer-events:none;transition:opacity .38s ease,transform .38s ease}
+#splash.gone{opacity:0;transform:scale(1.05)}
+#splash svg{overflow:visible;margin-bottom:10px}
+#splash .sp-tank{fill:#4FBDB5;animation:sp-rise .55s cubic-bezier(.2,.8,.2,1) both}
+#splash .sp-sun{fill:#F5A800;transform-origin:60px 58px;animation:sp-sun .7s cubic-bezier(.3,1.4,.5,1) .3s both}
+#splash .sp-rays path,#splash .sp-rays{fill:none;stroke:#F5A800;stroke-width:5;stroke-linecap:round}
+#splash .sp-rays{stroke-dasharray:14;stroke-dashoffset:14;animation:sp-draw .45s ease-out .85s both}
+#splash b{font:800 2.1rem/1.1 "Anek Latin",system-ui,sans-serif;font-stretch:88%;letter-spacing:-.01em;animation:sp-word .5s ease-out 1.05s both}
+#splash span{font-size:1rem;opacity:.85;animation:sp-word .5s ease-out 1.3s both}
+#splash.quick .sp-tank{animation-duration:.3s}
+#splash.quick .sp-sun{animation-duration:.35s;animation-delay:.1s}
+#splash.quick .sp-rays{animation-duration:.2s;animation-delay:.3s}
+#splash.quick b{animation-duration:.25s;animation-delay:.2s}
+#splash.quick span{display:none}
+@keyframes sp-rise{from{transform:translateY(34px);opacity:0}to{transform:none;opacity:1}}
+@keyframes sp-sun{from{transform:translateY(30px) scale(.5);opacity:0}to{transform:none;opacity:1}}
+@keyframes sp-draw{to{stroke-dashoffset:0}}
+@keyframes sp-word{from{transform:translateY(10px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){#splash *,#splash{animation:none!important;transition:opacity .2s}#splash .sp-rays{stroke-dashoffset:0}}
+.rd-nums .skel{display:block;margin:3px 0}
+.table dt .skel,.table dd .skel{display:block}
+.fine{font-size:.9rem;margin-top:12px}.fine a{color:var(--action);font-weight:600}

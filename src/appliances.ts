@@ -33,7 +33,7 @@ export function guessAppliance(watts: number, minutes: number): string {
   return 'Small appliance';
 }
 
-interface Step { i: number; w: number }
+interface Step { i: number; w: number; left?: number }
 
 /** Split into runs without data holes so a gap is never read as "everything switched off". */
 function segments(samples: Sample[]): Sample[][] {
@@ -96,20 +96,28 @@ function detectInSegment(seg: Sample[], minStepW: number, minMinutes: number): L
   };
 
   for (const st of steps) {
-    if (st.w > 0) { open.push(st); continue; }
+    if (st.w > 0) { open.push({ ...st, left: st.w }); continue; }
     // A step down: close the most recent matching step up.
     const size = -st.w;
-    for (let k = open.length - 1; k >= 0; k--) {
-      if (Math.abs(open[k].w - size) <= 0.4 * Math.max(open[k].w, size)) {
+    let matched = false;
+    for (let k = open.length - 1; k >= 0 && !matched; k--) {
+      const left = open[k].left!;
+      if (Math.abs(left - size) <= 0.4 * Math.max(left, size)) {
         const up = open.splice(k, 1)[0];
-        const ev = build(up.i, st.i, (up.w + size) / 2, false);
+        const ev = build(up.i, st.i, left === up.w ? (up.w + size) / 2 : up.w, false);
         if (ev) events.push(ev);
-        break;
+        matched = true;
       }
     }
+    // Part of something bigger going off (two things that came on together, or one that winds down in stages).
+    if (!matched) for (let k = open.length - 1; k >= 0; k--) if (open[k].left! > size) { open[k].left! -= size; break; }
   }
   for (const up of open) {
-    const ev = build(up.i, n - 1, up.w, true);
+    // Still running only if the load really is still up. If it has fallen back to where it was, it ended there.
+    const before = (at(up.i - 1) + at(up.i - 2)) / 2, back = before + 0.35 * up.w;
+    let end = -1;
+    for (let j = up.i + 2; j < n - 1; j++) if (L[j] <= back && L[j + 1] <= back) { end = j; break; }
+    const ev = end > 0 ? build(up.i, end, up.w, false) : build(up.i, n - 1, up.w, true);
     if (ev) events.push(ev);
   }
   return events;

@@ -3,7 +3,7 @@ import { Transport, ApiError, LoginRefused } from './transport.js';
 import type { Sample } from './planner.js';
 import { Control, explainRefusal, matchOption, parseControls } from './controls.js';
 import { Naive, nowNaive, dateStr } from './naive.js';
-import { Entry, SystemShape, interpret, plainName, shapeOf } from './readings.js';
+import { Entry, SystemShape, interpret, plainName, shapeOf, Made, countersOf } from './readings.js';
 export { plainName } from './readings.js';
 
 export interface Reading { value: string; unit: string }
@@ -18,6 +18,8 @@ export interface Records {
   peaks?: Array<[string, number]>;
   /** True while older days are still being collected. */
   filling?: boolean;
+  /** The inverter's own counters: today, this month, this year, in all. */
+  made?: Made | null;
 }
 export function summarise(days: Array<[string, number]>, totalKwh: number | null): Records {
   days = [...days].sort((a, b) => (a[0] < b[0] ? -1 : 1));
@@ -39,6 +41,8 @@ export interface PlantInfo {
 
 export interface Live {
   sample: Sample | null;
+  /** The inverter's own count of what the panels made, where it sends one. */
+  made: Made;
   /** What kind of system the readings describe. */
   shape: SystemShape | null;
   readings: Readings;
@@ -100,7 +104,7 @@ export function parseLive(raw: any, now: Naive | null = null): Live {
   }
   const entries: Entry[] = Object.entries(readings).map(([name, r]) => ({ name: plainName(name), text: r.value, unit: r.unit }));
   const sample = interpret(entries, entries.length ? now : null);
-  return { sample, readings, ts: sample?.ts ?? null, shape: entries.length ? shapeOf(entries) : null };
+  return { sample, readings, ts: sample?.ts ?? null, shape: entries.length ? shapeOf(entries) : null, made: countersOf(entries) };
 }
 
 function plantFrom(p: any): PlantInfo {
@@ -132,7 +136,8 @@ export interface PlantDevices {
 export interface DeviceNow { battPct: number | null; pvW: number; loadW: number; gridW: number; source: 'wapda' | 'solar' | 'battery'; ageMin: number }
 interface Tree { plant: any; plugs: Array<{ c: any; devs: any[] }> }
 const keyOf = (pn: string, d: any) => [pn, d?.devcode, d?.devaddr, d?.sn].map((v) => (v === undefined || v === null ? '' : String(v))).join(',');
-const onlineOf = (v: unknown) => { const n = numOrNull(v); return n === null ? null : n === 0; };
+// 0 online, 1 offline, 2 fault, 3 standby, 4 warning and up: only 1 means contact is lost.
+const onlineOf = (v: unknown) => { const n = numOrNull(v); return n === null ? null : n !== 1; };
 
 export function parseFaults(raw: any): Fault[] {
   return (Array.isArray(raw?.warning) ? raw.warning : []).filter((w: any) => w?.desc).map((w: any) => ({
@@ -150,20 +155,22 @@ export class InverterClient {
   constructor(private readonly t: Transport, private readonly nowS: () => number = () => Date.now() / 1000, private readonly nowN: () => Naive = nowNaive, private readonly pick: () => string = () => '') {}
 
   /** Start again from the account: after another inverter is chosen or a plug is added. */
-  forget(): void { this.chainCache = null; this.cache.clear(); }
+  forget(): void { this.gen++; this.chainCache = null; this.chainInFlight = null; this.cache.clear(); }
+  /** Counts the times it was told to forget: an answer that was asked for before then is about the old inverter and is not kept. */
+  private gen = 0;
 
   private async cached<T>(key: string, ttl: number, fn: () => Promise<T>): Promise<T> {
     const hit = this.cache.get(key);
     if (hit && this.nowS() - hit.at < ttl) return hit.v as T;
-    const v = await fn();
-    this.cache.set(key, { at: this.nowS(), v });
+    const g = this.gen, v = await fn();
+    if (g === this.gen) this.cache.set(key, { at: this.nowS(), v });
     return v;
   }
 
   /** plant → data collector → inverter, cached for 6 h. */
   private chain(): Promise<Chain> {
     if (this.chainCache && this.nowS() - this.chainCache.at < STATIC_TTL_S) return Promise.resolve(this.chainCache.v);
-    this.chainInFlight ??= this.resolveChain().finally(() => { this.chainInFlight = null; });
+    if (!this.chainInFlight) { const p = this.resolveChain().finally(() => { if (this.chainInFlight === p) this.chainInFlight = null; }); this.chainInFlight = p; }
     return this.chainInFlight;
   }
 
@@ -216,13 +223,14 @@ export class InverterClient {
   }
 
   private async resolveChain(): Promise<Chain> {
+    const g = this.gen;
     try {
       const want = this.pick();
       if (want) {
         for (const t of await this.tree()) for (const { c, devs } of t.plugs) for (const dev of devs) {
           if (keyOf(String(c.pn), dev) !== want) continue;
           const v: Chain = { collector: c, pid: String(t.plant.pid), pn: String(c.pn), dev, plant: plantFrom(t.plant) };
-          this.chainCache = { at: this.nowS(), v };
+          if (g === this.gen) this.chainCache = { at: this.nowS(), v };
           return v;
         }
       }
@@ -235,7 +243,7 @@ export class InverterClient {
       const devs = (await this.t.call('queryCollectorDevices', { pn }))?.dev;
       if (!Array.isArray(devs) || devs.length === 0) throw new NoInverter('No inverter found on this data collector');
       const v: Chain = { collector: collectors[0], pid, pn, dev: devs[0], plant: plantFrom(plants[0]) };
-      this.chainCache = { at: this.nowS(), v };
+      if (g === this.gen) this.chainCache = { at: this.nowS(), v };
       return v;
     } catch (e) {
       // Keep working from a stale chain if the portal hiccups.
@@ -287,11 +295,17 @@ export class InverterClient {
   }
 
   /** One calendar day of samples. Today is refreshed every few minutes; past days are cached for hours. */
-  async history(date: string): Promise<Sample[]> {
+  async history(date: string, keep = true): Promise<Sample[]> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ApiError('Invalid date, expected YYYY-MM-DD');
     const c = await this.chain();
-    const ttl = date === dateStr(this.nowN()) ? TODAY_TTL_S : PAST_TTL_S;
-    return this.cached(`hist:${date}`, ttl, async () => parseHistory(await this.t.call('queryDeviceDataOneDay', { ...InverterClient.dev(c), date })));
+    const live = date >= dateStr(this.nowN());
+    const ask = async () => {
+      try { return parseHistory(await this.t.call('queryDeviceDataOneDay', { ...InverterClient.dev(c), date })); }
+      catch (e) { if (e instanceof ApiError && !(e instanceof LoginRefused) && /NO_RECORD/.test(e.message)) return []; throw e; } // nothing recorded that day
+    };
+    if (!keep) return ask();
+    // What was fetched while the day was still running is kept under another name, so it is never taken for the whole day.
+    return this.cached(live ? `hist:${date}:live` : `hist:${date}`, live ? TODAY_TTL_S : PAST_TTL_S, ask);
   }
 
   async device(): Promise<DeviceInfo> {

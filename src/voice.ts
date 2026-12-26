@@ -52,16 +52,26 @@ export const waitingForVolts = (l: NonNullable<Plan['latest']>) => l.returnV !==
 
 /** When the current stretch on WAPDA began, following it back across midnight. */
 /** The stretch on WAPDA that is still running, followed back over midnight when it began the day before. */
-function wapdaSince(today: DayReport, yesterday: DayReport): (GridSpan & { yesterday?: boolean; allDay?: boolean }) | null {
+export function wapdaSince(today: DayReport, yesterday: DayReport): (GridSpan & { yesterday?: boolean; allDay?: boolean }) | null {
   const span = today.gridSpans[today.gridSpans.length - 1];
   if (!span) return null;
   const prev = yesterday.gridSpans[yesterday.gridSpans.length - 1];
   // Readings come every five minutes, so "from the start of today" and "to the end of yesterday" are within a reading of midnight.
   const early = span.start <= '00:10', late = !!prev && (prev.end >= '23:45' || (prev.end <= '00:10' && (prev.start > prev.end || prev.minutes >= 1000))); // an end just past midnight is written as the next day's first minutes
-  return early && late ? { ...span, start: prev.start, yesterday: true, allDay: prev.start <= '00:10' } : span;
+  return early && late ? { ...span, start: prev.start, minutes: prev.minutes + span.minutes, kwh: prev.kwh + span.kwh, battStart: prev.battStart, yesterday: true, allDay: prev.start <= '00:10' } : span;
+}
+
+/**
+ * Why WAPDA is on, judged as things stand: a stretch that began with an empty battery is no longer "the battery ran low"
+ * once the battery has charged up again and the inverter is simply staying on WAPDA.
+ */
+export function reasonNow(span: GridSpan, battPct: number | null, floorPct: number): GridSpan['reason'] {
+  return span.reason === 'battery_low' && battPct !== null && battPct >= floorPct + 25 ? 'grid_priority' : span.reason;
 }
 
 export interface VoiceInput {
+  /** The level the battery is kept above. */
+  floorPct?: number;
   now: Naive;
   latest: Plan['latest'];
   today: DayReport;
@@ -94,7 +104,8 @@ function heroFor(i: VoiceInput, l: NonNullable<Plan['latest']>): Hero {
     const title = !span ? 'On WAPDA' : span.allDay ? 'On WAPDA for more than a day' : `On WAPDA since ${span.yesterday ? 'yesterday, ' : ''}${clock(span.start)}`;
     const back = i.hours.findIndex((h) => h.gridW < 50 && h.pvW > h.loadW);
     let body: string;
-    switch (waitingForVolts(l) && span?.reason === 'battery_full_on_grid' ? 'grid_priority' : span?.reason) {
+    const why = span ? reasonNow(span, l.battPct, i.floorPct ?? 20) : undefined;
+    switch (waitingForVolts(l) && why === 'battery_full_on_grid' ? 'grid_priority' : why) {
       case 'battery_full_on_grid': body = 'The battery is full and the sun is up. Set the inverter to Battery first in the Inverter tab.'; break;
       case 'grid_priority':
         body = waitingForVolts(l)

@@ -177,11 +177,12 @@ export function timeline(el, hours, opts = {}) {
 
   // The chosen hour: a line through every row, with a handle on the bar to drag.
   s += `<g class="pickline"><line class="cursor" y1="34" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/><circle class="pd pd-sun" r="5"/><circle class="pd pd-use" r="5"/></g><g class="tpill" visibility="hidden"></g></svg>`;
-  const keep = el.querySelector('input')?.value;
+  const old = el.querySelector('input'), keep = old?.value, focused = !!old && document.activeElement === old;
   el.innerHTML = `${s}<input type="range" min="0" max="${n - 1}" step="1" value="0" aria-label="Choose an hour">`;
   el.style.setProperty('--bw', `${bw}px`);
 
   const input = el.querySelector('input'), line = el.querySelector('.pickline');
+  if (focused) input.focus({ preventScroll: true }); // a redraw must not throw a keyboard or screen-reader user out of the chart
   // The sun or the moon, wearing that hour's weather, heads the line; a dot on each curve shows what is read off it.
   const dots = [el.querySelector('.pd-sun'), el.querySelector('.pd-use')], pill = el.querySelector('.tpill');
   const stand = (i) => {

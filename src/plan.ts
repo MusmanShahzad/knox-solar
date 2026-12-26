@@ -1,4 +1,5 @@
 /** Stitches inverter data + weather + settings into the single "plan" the dashboard shows. */
+import type { Made } from './readings.js';
 import { LoginRefused } from './transport.js';
 import { HourSky, Place, hourSky, placeFor } from './sky.js';
 import {
@@ -95,6 +96,8 @@ export interface Plan {
   panels: PanelHealth;
   /** The house's clock minus universal time, in hours. */
   offsetH: number;
+  /** What the inverter itself has counted the panels making; null where it sends no such count. */
+  made: Made | null;
   /** The sky at this hour, from the weather service. */
   weatherNow: { sky: string; tempC: number; cloudPct: number } | null;
   /** How many past hours of real sunshine the forecast was learned from; 0 while it still uses the formula. */
@@ -164,6 +167,7 @@ export interface PlanInputs {
   faults?: Watch['faults'];
   setup?: Record<string, string>;
   shape?: SystemShape | null;
+  made?: Made | null;
   /** The house's clock minus universal time, in hours. */
   offsetH?: number;
 }
@@ -286,7 +290,7 @@ export function composePlan(i: PlanInputs): Plan {
       battV: latest.battV ?? null, chargeW: latest.chargeW ?? null, dischargeW: latest.dischargeW ?? null, returnV: latest.returnV ?? null,
       exportW: Math.round(latest.exportW ?? 0), pvOnly: !!latest.pvOnly, battEst: !!latest.battEst, strings: latest.strings ?? null, phases: latest.phases ?? null,
     } : null;
-  const voice = { now: i.now, latest: liveOut, today: todayRep, yesterday: yesterdayRep, hours: sim, trimW, unreadable: !liveOut && !!i.unreadable };
+  const voice = { floorPct: s.batteryFloorPct, now: i.now, latest: liveOut, today: todayRep, yesterday: yesterdayRep, hours: sim, trimW, unreadable: !liveOut && !!i.unreadable };
 
   const actions = buildActions({ ...voice, settings: s, windows, outlook, calibration: learned?.overall != null && !(i.assumed ?? []).includes('panelKw') && s.panelKw > 0 ? learned.overall / (s.panelKw * s.performanceRatio) : 1, usualW: latest && days.some((d) => d.length > 100) ? profile[hourOf(latest.ts)] : null, costly: costly ?? null });
   const guessed = (i.assumed ?? []).filter((k) => k !== 'inverterKw');
@@ -317,6 +321,7 @@ export function composePlan(i: PlanInputs): Plan {
     yesterday: yesterdayRep,
     forecast: { hours: (() => { const wx = i.forecast ? new Map(i.forecast.map((f) => [f.time, f])) : null; return sim.map((h) => ({ ...h, ...hourSky(Date.parse(`${h.time.replace(' ', 'T')}:00Z`) / 1000, placeFor(i.location, offsetH), offsetH, wx) })); })(), windows, outlook },
     offsetH,
+    made: i.made && Object.values(i.made).some((v) => v !== null) ? i.made : null,
     week,
     money,
     bigLoads: { today: bigToday, yesterday: bigYest },
@@ -338,7 +343,8 @@ export function voltageRule(s: EnergySettings, days: Sample[][], latest: Sample 
     const near = all.filter((x) => Math.abs(x.battV! - v) <= 0.15).map((x) => x.battPct!).sort((a, b) => a - b);
     return near.length >= 3 ? near[Math.floor(near.length / 2)] : null;
   };
-  const last = latest ?? all[all.length - 1] ?? null, back = pctAt(last?.returnV), leave = pctAt(last?.leaveV);
+  const newest = all.reduce<Sample | null>((a, x) => (!a || x.ts > a.ts ? x : a), null); // days come newest first, so the last element is the oldest
+  const last = latest ?? newest, back = pctAt(last?.returnV), leave = pctAt(last?.leaveV);
   if (!last || last.returnV == null) return { settings: s, rule: null };
   const settings = leave !== null && leave > s.batteryFloorPct && leave <= 90 ? { ...s, batteryFloorPct: leave } : s;
   // A battery reads the return voltage only while it is being charged, close to full.
@@ -384,11 +390,13 @@ export class PlanService {
   private nowS() { return (this.d.nowS ?? (() => Date.now() / 1000))(); }
 
   /** Forget cached results (call after settings change). */
-  invalidate(): void { this.plan_ = null; this.fc = null; }
+  invalidate(): void { this.gen++; this.plan_ = null; this.fc = null; this.inFlight = null; }
+  /** A plan being worked out when settings or the inverter changed is about the old state: it is handed to those who asked for it and not kept. */
+  private gen = 0;
 
   async plan(force = false): Promise<Plan> {
     if (!force && this.plan_ && this.nowS() - this.plan_.at < PLAN_TTL_S) return this.plan_.v;
-    this.inFlight ??= this.build().finally(() => { this.inFlight = null; });
+    if (!this.inFlight) { const p = this.build().finally(() => { if (this.inFlight === p) this.inFlight = null; }); this.inFlight = p; }
     return this.inFlight;
   }
 
@@ -458,6 +466,7 @@ export class PlanService {
   }
 
   private async build(): Promise<Plan> {
+    const gen = this.gen;
     const stored = this.d.getSettings();
     const now = this.nowN();
     const inv = this.d.inverter;
@@ -491,10 +500,10 @@ export class PlanService {
       dayBefore: t2.status === 'fulfilled' ? t2.value : [],
       older: olderR.map((r) => (r.status === 'fulfilled' ? (r.value as Sample[]) : [])),
       live: liveR.status === 'fulfilled' ? liveR.value.sample : null,
-      forecast, location, weatherError, plantName: plant.name, offsetH: Math.round(((this.nowN() - this.nowS()) / 3600) * 4) / 4,
+      forecast, location, weatherError, plantName: plant.name, made: liveR.status === 'fulfilled' ? liveR.value.made : null, offsetH: Math.round(((this.nowN() - this.nowS()) / 3600) * 4) / 4,
       unreadable: liveR.status === 'fulfilled' && liveR.value.sample === null && Object.keys(liveR.value.readings).length > 0,
     });
-    this.plan_ = { at: this.nowS(), v: plan };
+    if (gen === this.gen) this.plan_ = { at: this.nowS(), v: plan };
     return plan;
   }
 }

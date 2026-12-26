@@ -56,6 +56,12 @@ export interface HttpTransportOptions {
   nowMs?: () => number;
 }
 
+/**
+ * Percent-encoding that leaves nothing for the URL parser to change afterwards. The request is signed as text, so a
+ * character encoded later (an apostrophe in a plug's name, say) would no longer match its signature.
+ */
+export const pct = (v: string) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
 export class HttpTransport implements Transport {
   private token: string | null = null;
   private secret: string | null = null;
@@ -91,7 +97,7 @@ export class HttpTransport implements Transport {
 
   /** Username goes in the query string; keep plain emails readable but never allow injection. */
   private static enc(v: string): string {
-    return /^[\w.@-]+$/.test(v) ? v : encodeURIComponent(v);
+    return /^[\w.@-]+$/.test(v) ? v : pct(v);
   }
 
   private async login(): Promise<void> {
@@ -125,7 +131,7 @@ export class HttpTransport implements Transport {
   async register(pn: string, email = ''): Promise<void> {
     const pwd = rc4(sha1(pn), this.o.passwordSha1).toString('hex');
     const action =
-      `&action=reg&usr=${HttpTransport.enc(this.o.user)}&pwd=${pwd}${email ? `&email=${encodeURIComponent(email)}` : ''}&sn=${encodeURIComponent(pn)}` +
+      `&action=reg&usr=${HttpTransport.enc(this.o.user)}&pwd=${pwd}${email ? `&email=${pct(email)}` : ''}&sn=${pct(pn)}` +
       `&company-key=${encodeURIComponent(this.o.companyKey)}&source=${SOURCE}&_app_client_=${APP_CLIENT}&_app_id_=${encodeURIComponent(this.o.appId)}&_app_version_=${APP_VERSION}`;
     const salt = String(this.nowMs());
     const resp = await this.getJson(`${this.base}?sign=${sha1(salt + this.o.passwordSha1 + action)}&salt=${salt}${action}`, 'Sign-up', 1);
@@ -136,7 +142,7 @@ export class HttpTransport implements Transport {
 
   async call(action: string, params: Record<string, string | number> = {}, once = false, retried = false): Promise<any> {
     await this.ensureAuth();
-    const qs = Object.entries(params).map(([k, v]) => `&${k}=${encodeURIComponent(String(v))}`).join('');
+    const qs = Object.entries(params).map(([k, v]) => `&${k}=${pct(String(v))}`).join('');
     const full =
       `&action=${action}${qs}&source=${SOURCE}&_app_client_=${APP_CLIENT}` +
       `&_app_id_=${encodeURIComponent(this.o.appId)}&_app_version_=${APP_VERSION}`;

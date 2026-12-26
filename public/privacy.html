@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1B3A8C">
+<title>Knox Solar: privacy</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<style>
+  body{background:var(--page)}
+  .policy{max-width:680px;margin:0 auto;padding:28px 20px 60px;line-height:1.55}
+  .policy h1{font-size:2rem;margin-bottom:6px}
+  .policy h2{font-size:1.25rem;margin:28px 0 8px}
+  .policy p,.policy li{color:var(--ink)}
+  .policy ul{padding-left:20px;display:grid;gap:8px}
+  .policy .when{color:var(--ink-2)}
+  .policy a{color:var(--action);font-weight:600}
+</style>
+</head>
+<body>
+<main class="policy">
+  <h1>Privacy</h1>
+  <p class="when">Knox Solar, last changed 27 December 2026.</p>
+  <p>Knox Solar is an independent app. It is not made or endorsed by Knox or by the company that runs the Knox inverter cloud. It reads your inverter through your own Knox account and shows what runs your house.</p>
+
+  <h2>What the app keeps</h2>
+  <ul>
+    <li><b>Your Knox sign-in.</b> Your password is sent once over an encrypted connection, checked with Knox, and not kept. The server keeps your username and a scrambled form of the password that Knox's own system needs, so it can check your inverter while the app is closed. Both are stored encrypted.</li>
+    <li><b>Your settings.</b> Panel and battery size, your price per unit, the inverter you chose, and your location if you give one.</li>
+    <li><b>Your location, only if you choose.</b> When you tap "Use this phone's location" or type a city, the place is stored rounded to about one kilometre. It is used to fetch the weather forecast and for nothing else. The app does not track where you are.</li>
+    <li><b>Alerts and daily totals.</b> The alerts the app sent you, and how much your panels made each day, so it can show your history.</li>
+    <li><b>Your phone's notification address.</b> If you turn alerts on, a token that lets the server send notifications to this phone.</li>
+  </ul>
+  <p>Inverter readings themselves stay with Knox. The app asks for them when it needs them and holds them only briefly.</p>
+
+  <h2>Who else receives anything</h2>
+  <ul>
+    <li><b>The Knox inverter cloud (ShineMonitor / Eybond).</b> The app signs in to it as you, to read your inverter and, when you ask, to change a setting.</li>
+    <li><b>Open-Meteo.</b> Receives the rounded location to return a weather forecast. It is not told who you are.</li>
+    <li><b>Google Firebase Cloud Messaging.</b> Delivers notifications to your phone.</li>
+    <li><b>Anthropic.</b> Only if you use the Ask page: your question and a summary of your readings and forecast are sent to get an answer. Your name and sign-in are not sent.</li>
+    <li><b>Vercel and Upstash.</b> Host the server and its encrypted database.</li>
+  </ul>
+  <p>Nothing is sold, and there are no advertisements or advertising trackers in the app.</p>
+
+  <h2>How long it is kept</h2>
+  <p>Until you delete it. If you do not open the app or its widget for 90 days, everything stored about you is deleted by itself.</p>
+
+  <h2>Deleting your data</h2>
+  <p>In the app, open Settings, then Account, then "Delete my data". This removes your sign-in, settings, alerts, history and notification address from the server at once, and clears the copy on the phone. Signing out clears the phone only. Deleting here does not change anything in your Knox account.</p>
+
+  <h2>Security</h2>
+  <p>Everything stored about you is encrypted, and connections use HTTPS. The person who runs a Knox Solar server could, with effort, use the sign-ins stored on it, so use a Knox password that you use nowhere else.</p>
+
+  <h2>Children</h2>
+  <p>The app is for people who look after a home solar system. It is not directed at children.</p>
+
+  <h2>Questions</h2>
+  <p>Write to the developer at the contact address shown on the app's store page.</p>
+  <p><a href="./">Back to Knox Solar</a></p>
+</main>
+</body>
+</html>

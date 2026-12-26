@@ -34,6 +34,7 @@ An Android app and website for homes with a Knox hybrid inverter.
 - **Learns your panels:** the sun forecast is built from what your own panels gave in past sunshine, hour by hour, and each day is shown with its weather.
 - **One chart for the day:** the sun as a hill, the house as a line, the area under them coloured by what ran the house, and while the sun is up the hours with cloud or rain are shaded above the curves, and the line you drag carries that hour's weather and temperature. A handle on the bar underneath picks any hour, and its numbers show in a small card.
 - **Goes back in time:** any past day, week by week, and the months on record.
+- **Uses the inverter's own counters:** where the inverter counts what the panels made today, this month, this year and in all, the app shows those figures rather than its own sums.
 - **Notices dirty panels:** when they give less than they used to in the same sunshine, three days running, it says so.
 - **Understands hybrids that mix sources,** where sun, battery and WAPDA run the house at the same moment.
 - **Has a home-screen widget** with big pictures: a sun, a battery or an electricity tower, plus the battery percentage.
@@ -152,3 +153,7 @@ In Xcode, choose your team under Signing, pick a phone or simulator, and press R
 How to talk to the Knox service was learned from [knoxhybrid-monitor](https://github.com/BrAtUkA/knoxhybrid-monitor) (MIT), the [ShineMonitor API documentation](https://api.shinemonitor.com/en/chapter1/quickstart.html) and [ha-dessmonitor](https://github.com/andreas-glaser/ha-dessmonitor) (MIT), whose recorded readings of about thirty inverter models are used to test the reader (`src/models.test-data.ts`). Weather by [Open-Meteo](https://open-meteo.com). Typeface: Anek Latin by Ek Type (SIL Open Font License).
 
 [MIT License](LICENSE)
+
+## Publishing
+
+[docs/store](docs/store/README.md) has the Google Play listing text, the answers to Google's questionnaires, screenshots and graphics. The privacy policy the store needs is served at `/privacy.html`.

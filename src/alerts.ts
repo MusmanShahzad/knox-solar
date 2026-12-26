@@ -5,7 +5,7 @@
 import type { Plan } from './plan.js';
 import type { GridSpan } from './planner.js';
 import { Naive, fmtFull, hourOf, parseNaive } from './naive.js';
-import { waitingForVolts } from './voice.js';
+import { waitingForVolts, reasonNow, wapdaSince } from './voice.js';
 
 export type AlertLevel = 'info' | 'warn' | 'critical';
 
@@ -32,14 +32,20 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
   // An inverter that holds a charged battery back until it has recharged: say it once, not every hour and a half.
   const held = !!l && !l.onBattery && l.ageMin <= 20 && waitingForVolts(l);
   if (held && l) {
-    const span = plan.today.gridSpans[plan.today.gridSpans.length - 1], volts = `The inverter goes back to the battery at ${l.returnV!.toFixed(1)} V and it is at ${l.battV!.toFixed(1)} V.`;
+    const span = wapdaSince(plan.today, plan.yesterday), volts = `The inverter goes back to the battery at ${l.returnV!.toFixed(1)} V and it is at ${l.battV!.toFixed(1)} V.`;
     if (span && span.minutes >= 120) out.push({ key: 'held', level: 'warn', title: 'On WAPDA with charge in the battery', text: `WAPDA has carried the house for ${Math.round(span.minutes / 60)} hours with the battery at ${Math.round(l.battPct ?? 0)}%. ${volts}`, cooldownMin: 12 * 60 });
     if (hourOf(now) >= 17 && hourOf(now) < 21) out.push({ key: 'held-tonight', level: 'warn', title: 'Tonight will run on WAPDA', text: `The battery did not charge up enough today. ${volts} It will stay on WAPDA until the sun charges it tomorrow.`, cooldownMin: 20 * 60 });
   }
 
   // Load-shedding: say when it starts, when the battery is running out, and how it went once WAPDA is back.
   const cuts = [...(plan.yesterday.outages ?? []).map((c) => ({ ...c, date: plan.yesterday.date })), ...(plan.today.outages ?? []).map((c) => ({ ...c, date: plan.today.date }))];
-  const cut = cuts[cuts.length - 1], span = (m: number) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} minutes`);
+  let cut = cuts[cuts.length - 1];
+  // A cut that ran through midnight is one cut, not two.
+  const before = cuts[cuts.length - 2];
+  if (cut && before && cut.date === plan.today.date && before.date === plan.yesterday.date && cut.start <= '00:10' && (before.ongoing || before.end >= '23:45' || (before.end <= '00:10' && before.start > before.end))) {
+    cut = { ...cut, date: before.date, start: before.start, minutes: before.minutes + cut.minutes, battStart: before.battStart, kwh: before.kwh + cut.kwh };
+  }
+  const span = (m: number) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} minutes`);
   if (l && l.ageMin <= 20 && l.gridUp === false) {
     const draw = Math.max(50, l.loadW - l.pvW), left = plan.settings.batteryKwh > 0 && l.battPct !== null ? (Math.max(0, l.battPct - 5) / 100) * plan.settings.batteryKwh * 1000 * 0.9 / draw : null;
     const eta = left === null ? '' : ` That is about ${left >= 1.5 ? `${Math.round(left)} hours` : `${Math.max(5, Math.round(left * 12) * 5)} minutes`} at the current use.`;
@@ -74,11 +80,12 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
 
   // WAPDA actually feeding the load for a while.
   if (l && !l.onBattery && l.ageMin <= 20 && !held) {
-    const span = plan.today.gridSpans[plan.today.gridSpans.length - 1];
+    const span = wapdaSince(plan.today, plan.yesterday);
     if (span && span.minutes >= 10) {
+      const why = reasonNow(span, l.battPct, plan.settings.batteryFloorPct), long = span.minutes >= 120 ? `${Math.round(span.minutes / 6) / 10} hours` : `${Math.round(span.minutes)} min`;
       out.push({
-        key: `wapda-now:${span.reason}`, level: 'warn', title: 'WAPDA is feeding the house',
-        text: `On WAPDA for ${Math.round(span.minutes)} min at ~${Math.round(l.loadW)} W: ${REASON_TEXT[span.reason]}.`,
+        key: `wapda-now:${why}`, level: 'warn', title: 'WAPDA is feeding the house',
+        text: `On WAPDA for ${long} at ~${Math.round(l.loadW)} W: ${REASON_TEXT[why]}.`,
         cooldownMin: 90,
       });
     }
@@ -152,11 +159,13 @@ export class AlertCenter {
   /** Panel output per unit of strong sunshine, by day: a few months of it shows dust building up. */
   private perf = new Map<string, number>();
   private perfAt = '';
+  private device: string | null = null;
   yields(): Array<[string, number]> { return [...this.perf]; }
   constructor(private readonly notifiers: Notifier[] = [], private readonly onError: (m: string) => void = () => {}) {}
 
-  export() { return { events: this.events, last: Object.fromEntries(this.last), ...(this.setup ? { setup: this.setup } : {}), ...(this.perf.size ? { perf: Object.fromEntries(this.perf) } : {}), ...(this.perfAt ? { perfAt: this.perfAt } : {}) }; }
-  import(s: { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string>; perf?: Record<string, number>; perfAt?: string } | undefined): void {
+  export() { return { events: this.events, last: Object.fromEntries(this.last), ...(this.setup ? { setup: this.setup } : {}), ...(this.perf.size ? { perf: Object.fromEntries(this.perf) } : {}), ...(this.perfAt ? { perfAt: this.perfAt } : {}), ...(this.device !== null ? { device: this.device } : {}) }; }
+  import(s: { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string>; perf?: Record<string, number>; perfAt?: string; device?: string } | undefined): void {
+    this.device = typeof s?.device === 'string' ? s.device : null;
     this.perfAt = typeof s?.perfAt === 'string' ? s.perfAt : '';
     this.perf = new Map(Object.entries(s?.perf ?? {}).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && typeof v === 'number'));
     this.setup = s?.setup && typeof s.setup === 'object' ? { ...s.setup } : null;
@@ -175,6 +184,9 @@ export class AlertCenter {
     const at = plan.location ? `${plan.location.lat.toFixed(1)},${plan.location.lon.toFixed(1)}` : '';
     if (at && this.perfAt && at !== this.perfAt) this.perf.clear();
     if (at) this.perfAt = at;
+    const dev = plan.settings.device ?? '';
+    if (this.device !== null && this.device !== dev) { this.perf.clear(); this.setup = null; } // another inverter: nothing remembered applies
+    this.device = dev;
     for (const [d, v] of plan.watch.yields) this.perf.set(d, v);
     for (const d of [...this.perf.keys()].sort().slice(0, -120)) this.perf.delete(d);
     const seen = plan.watch.setup;

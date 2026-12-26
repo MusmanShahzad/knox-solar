@@ -172,3 +172,26 @@ export function interpret(entries: Entry[], fallbackTs: Naive | null = null): Sa
   } else if (!gridUp) s.onBattery = true; // a mode cannot say "line" with no line
   return s;
 }
+
+/** What the inverter itself has counted the panels making: today, this month, this year and since it was installed (kWh). */
+export interface Made { todayKwh: number | null; monthKwh: number | null; yearKwh: number | null; totalKwh: number | null }
+const OTHER_ENERGY = /charg|grid|load|feed|output|consum|bat|import|export|sell|buy|mains|utility|^ac|reset/;
+/**
+ * Many models send these as ordinary readings. They are read by their unit, because the names vary and some labels lie
+ * (a lifetime figure marked kWh that is really Wh).
+ */
+export function countersOf(entries: Entry[]): Made {
+  const out: Made = { todayKwh: null, monthKwh: null, yearKwh: null, totalKwh: null };
+  for (const e of entries) {
+    const n = plainName(e.name), unit = e.unit.trim().toLowerCase(), v = Number(e.text);
+    if (!/^(wh|kwh|mwh)$/.test(unit) || !Number.isFinite(v) || v < 0 || OTHER_ENERGY.test(n) || !/generation|energy|yield|production/.test(n)) continue;
+    const kwh = unit === 'wh' ? v / 1000 : unit === 'mwh' ? v * 1000 : v;
+    const key = /today|daily|ofday|oftheday|^day/.test(n) ? 'todayKwh' : /month/.test(n) ? 'monthKwh' : /year|annual/.test(n) ? 'yearKwh' : /total|accumulat|cumulat|lifetime/.test(n) ? 'totalKwh' : null;
+    if (key && out[key] === null) out[key] = kwh;
+  }
+  // A house does not make 500 kWh in a day or five million in its life: such a figure was in Wh.
+  if (out.todayKwh !== null && out.todayKwh > 500) out.todayKwh /= 1000;
+  if (out.totalKwh !== null && (out.totalKwh > 5e6 || (out.yearKwh !== null && out.yearKwh > 0 && out.totalKwh > out.yearKwh * 200 && out.totalKwh / 1000 >= out.yearKwh))) out.totalKwh /= 1000;
+  const r = (x: number | null, d: number) => (x === null ? null : Math.round(x * d) / d);
+  return { todayKwh: r(out.todayKwh, 100), monthKwh: r(out.monthKwh, 10), yearKwh: r(out.yearKwh, 1), totalKwh: r(out.totalKwh, 1) };
+}

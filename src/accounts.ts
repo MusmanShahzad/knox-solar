@@ -18,11 +18,15 @@ const DAY = 86_400;
 export const KEEP_S = 90 * DAY;
 const PARTS = ['login', 'settings', 'devices', 'alerts', 'past'] as const;
 /** Each day's production, added up from the inverter's readings: [kWh, most power in W, when]. Collected a few days per check, going back. */
-export interface Past { days: Record<string, [number, number, string]>; back?: string; empty?: number; done?: boolean; device?: string }
+export interface Past { days: Record<string, [number, number, string]>; back?: string; empty?: number; done?: boolean; device?: string;
+  /** The inverter's own count for the day in progress, and for finished days: more exact than adding up readings. */
+  meter?: { date: string; kwh: number }; metered?: Record<string, number>;
+  /** Recent days the inverter has nothing for. */
+  miss?: string[] }
 const PAST_DAYS = 400, PER_CHECK = 6;
 
 interface Login { user: string; pass: string; zone: string; refused?: boolean }
-type AlertState = { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string>; perf?: Record<string, number>; perfAt?: string };
+type AlertState = { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string>; perf?: Record<string, number>; perfAt?: string; device?: string };
 
 /** One signed-in user's working set. */
 export interface User {
@@ -279,18 +283,33 @@ export class Accounts {
    * Adds a few more days to the record: the last two first, then further back until the inverter has nothing older.
    * Returns true when something was learned.
    */
-  async collect(u: User, p: Past, max = PER_CHECK): Promise<boolean> {
+  async collect(u: User, p: Past, max = PER_CHECK, made: { kwh: number; date: string } | null = null): Promise<boolean> {
     const today = dateStr(u.now()), day = (k: number) => dateStr(u.now() - k * 86400), which = u.settings.device ?? '';
-    if (p.device !== undefined && p.device !== which) { p.days = {}; delete p.back; delete p.done; p.empty = 0; }
+    if (p.device !== undefined && p.device !== which) { p.days = {}; delete p.back; delete p.done; p.empty = 0; delete p.meter; delete p.metered; delete p.miss; }
     let changed = p.device !== which; p.device = which;
+    // The inverter's counter starts again each midnight: its last value of a day is that day's total.
+    if (p.meter && p.meter.date < today) { (p.metered ??= {})[p.meter.date] = p.meter.kwh; delete p.meter; changed = true; }
+    // Only a reading taken today counts for today, and a count that falls has started again from nothing.
+    if (made && made.date === today && made.kwh >= 0 && (!p.meter || made.kwh - p.meter.kwh >= 0.1 || made.kwh < p.meter.kwh - 0.5)) { p.meter = { date: today, kwh: made.kwh }; changed = true; }
+    for (const d of Object.keys(p.metered ?? {})) if (d < day(PAST_DAYS + 30)) delete p.metered![d];
     const take = async (d: string): Promise<boolean> => {
-      const h = await u.inverter.history(d);
+      const h = await u.inverter.history(d, false); // read once and not kept: a year of days would fill the memory
       if (h.length < 50) return false;
       const sorted = [...h].sort((a, b) => b.pvW - a.pvW), top = sorted[Math.min(2, sorted.length - 1)]; // third highest: a single spike is not a record
       p.days[d] = [Math.round(analyzeDay(h, u.settings, d).solarKwh * 100) / 100, Math.round(top.pvW), hhmm(top.ts)];
       return true;
     };
-    for (const d of [day(1), day(2)]) if (!p.days[d] && max > 0) { max--; if (await take(d)) changed = true; }
+    // Forward first: every day since the newest one on record, so a pause in checking leaves no hole. A day with nothing
+    // in it is noted, so it is not asked for again at every check.
+    const have = Object.keys(p.days).sort(), newest = have[have.length - 1] ?? day(3), miss = new Set(p.miss ?? []);
+    for (let k = 1; k <= 45 && max > 0; k++) {
+      const d = day(k);
+      if (d <= newest && k > 2) break;
+      if (p.days[d] || miss.has(d)) continue;
+      max--;
+      if (await take(d)) changed = true; else if (k > 1) { miss.add(d); changed = true; }
+    }
+    p.miss = [...miss].filter((d) => d >= day(60)).sort();
     while (!p.done && max-- > 0) {
       const next = dateStr(Date.parse(`${p.back ?? day(2)}T00:00:00Z`) / 1000 - 86400);
       if (next < day(PAST_DAYS) || next >= today) { p.done = true; changed = true; break; }
@@ -312,8 +331,9 @@ export class Accounts {
     const mine = Object.entries(p.days), peak = mine.reduce<[string, number, string] | null>((a, [d, v]) => (!a || v[1] > a[1] ? [d, v[1], v[2]] : a), null);
     const byMonth = new Map<string, number>();
     for (const [d, v] of mine) byMonth.set(d.slice(0, 7), Math.max(byMonth.get(d.slice(0, 7)) ?? 0, v[1]));
-    const base = r?.days.length ? r : summarise(mine.map(([d, v]) => [d, v[0]] as [string, number]).filter((x) => x[1] > 0), r?.totalKwh ?? null);
-    return { ...base, peak, peaks: [...byMonth].sort(), filling: !p.done };
+    const made = (await u.plans.plan().catch(() => null))?.made ?? null;
+    const base = r?.days.length ? r : summarise(mine.map(([d, v]) => [d, p.metered?.[d] ?? v[0]] as [string, number]).filter((x) => x[1] > 0), r?.totalKwh ?? null);
+    return { ...base, totalKwh: base.totalKwh ?? made?.totalKwh ?? null, made, peak, peaks: [...byMonth].sort(), filling: !p.done };
   }
 
   async mayAsk(u: User, perDay: number): Promise<boolean> { return (await this.o.store.count(`ask:${u.id}`, DAY)) <= perDay; }
@@ -327,10 +347,11 @@ export class Accounts {
         const u = await this.load(id, false);
         if (!u) { await this.o.store.removeMember('users', id); return; } // expired
         const devices = u.push.export().length, before = JSON.stringify(u.alerts.export());
-        r.alerts += (await u.alerts.process(await u.plans.plan(true), u.now())).length;
+        const plan = await u.plans.plan(true);
+        r.alerts += (await u.alerts.process(plan, u.now())).length;
         const after = JSON.stringify(u.alerts.export());
         // Never bring back data for an account that was deleted while we were checking it.
-        const past = await this.past(id), learned = await this.collect(u, past).catch((e) => { if (e instanceof LoginRefused) throw e; return false; });
+        const past = await this.past(id), learned = await this.collect(u, past, PER_CHECK, plan.made?.todayKwh != null && plan.latest ? { kwh: plan.made.todayKwh, date: plan.latest.ts.slice(0, 10) } : null).catch((e) => { if (e instanceof LoginRefused) throw e; return false; });
         if (after === before && u.push.export().length === devices && !learned) { r.checked++; return; }
         if (!(await this.o.store.read([this.key(id, 'login')]))[0]) return;
         if (learned) await this.save(id, 'past', past);

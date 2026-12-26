@@ -22,7 +22,7 @@ export interface AppDeps {
 /** Origins the installed phone app serves its own pages from. Tokens travel in a header, never in cookies. */
 const APP_ORIGINS = new Set(['http://localhost', 'https://localhost', 'capacitor://localhost']);
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', webmanifest: 'application/manifest+json', woff2: 'font/woff2' };
-const FILES = new Set(['index.html', 'app.js', 'chart.js', 'flow.js', 'style.css', 'icon.svg', 'manifest.webmanifest', 'anek-latin.woff2']);
+const FILES = new Set(['index.html', 'privacy.html', 'app.js', 'chart.js', 'flow.js', 'style.css', 'icon.svg', 'manifest.webmanifest', 'anek-latin.woff2']);
 export const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const MAX_BODY = 12_000;
 const ASKS_PER_DAY = 20;
