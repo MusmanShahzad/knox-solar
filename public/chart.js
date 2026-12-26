@@ -30,6 +30,8 @@ export function skyColor(alt, kind) {
   const v = VEIL[kind];
   return !v ? base : alt > 1 ? mix(base, v[0], v[1]) : mix(base, '#2C3556', v[1] * 0.6);
 }
+/** Only weather that takes sun away is coloured: the darker the box, the less sun gets through. A clear hour stays empty. */
+const BOX = { partly: '#B4C2D0', cloudy: '#8E9BAB', fog: '#BFC7CF', rain: '#52677F', storm: '#343F57', snow: '#C5D3E0' };
 /** How far the moon is through its month: 0 new, 0.5 full. */
 export function moonPhase(date) { const d = (Date.parse(`${date}T12:00:00Z`) / 86400000 - 10961.76) / 29.530588853; return d - Math.floor(d); }
 const CLOUD = '<circle cx="-4.5" cy="1.5" r="4.2"/><circle cx="1" cy="-1.6" r="5.4"/><circle cx="6.2" cy="2" r="3.8"/><rect x="-4.5" y="1.6" width="10.7" height="4.2" rx="2.1"/>';
@@ -108,12 +110,12 @@ export function timeline(el, hours, opts = {}) {
     hill += `<path class="f-sun" fill="url(#${id}y)" d="${area(sun)}"/>`;
     lines += `<path class="f-wapda" clip-path="url(#${id}w)" d="${area(use)}"/><path class="sunline" d="M${sun[0]}${curve(sun)}"/><path class="use" d="M${use[0]}${curve(use)}"/>`;
   }
-  // While the sun is up, each hour's box above the curves wears the colour of its sky, and the sun's path runs through them.
+  // While the sun is up, the hours with cloud, rain or worse are shaded above the curves; the sun's path runs through the day.
   const up = Math.max(25, ...hours.map((h) => h.alt ?? 0)), sunY = (alt) => f1(p1 - 4 - (Math.max(0, alt) / up) * (p1 - p0 - 18));
   let sky = '', arcs = '', row = '';
   if (hasSky) {
     const lit = [];
-    hours.forEach((h, i) => { if (h.alt <= 0) return; sky += `<rect class="skybox" x="${f1(x(i) + 0.75)}" y="${p0}" width="${f1(bw - 1.5)}" height="${p1 - p0}" rx="3" fill="${skyColor(Math.max(h.alt, 15), h.sky)}"/>`; const last = lit[lit.length - 1]; if (last && last[1] === i - 1) last[1] = i; else lit.push([i, i]); });
+    hours.forEach((h, i) => { if (h.alt <= 0) return; if (BOX[h.sky]) sky += `<rect class="skybox${h.sky === 'partly' ? ' mild' : ''}" x="${f1(x(i) + 0.75)}" y="${p0}" width="${f1(bw - 1.5)}" height="${p1 - p0}" rx="3" fill="${BOX[h.sky]}"/>`; const last = lit[lit.length - 1]; if (last && last[1] === i - 1) last[1] = i; else lit.push([i, i]); });
     const worst = ['storm', 'snow', 'rain', 'fog', 'cloudy', 'partly', 'clear'];
     for (const [i0, i1] of lit) {
       const pts = Array.from({ length: i1 - i0 + 1 }, (_, k) => [x(i0 + k + 0.5), sunY(hours[i0 + k].alt)]);

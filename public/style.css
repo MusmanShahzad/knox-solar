@@ -524,3 +524,8 @@ body.touring{overflow:hidden}
 .chart .toprow .g-cloud{fill:#AEBBC9}.chart .toprow .g-cloud.wet{fill:#8FA0B3}
 .chart .halo{opacity:.95}
 @media (prefers-color-scheme:dark){.chart .skybox{opacity:.5}.chart .arc{opacity:.8}}
+.chart .skybox{opacity:.55}
+@media (prefers-color-scheme:dark){.chart .skybox{opacity:.6}}
+.chart .skybox.mild{opacity:.3}
+.chart .arc{stroke:var(--marigold);opacity:.75}
+@media (prefers-color-scheme:dark){.chart .skybox.mild{opacity:.3}.chart .arc{opacity:.7}}
