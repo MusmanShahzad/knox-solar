@@ -6,6 +6,7 @@ import {
 } from './planner.js';
 import { Naive, dateStr, fmtFull, hourOf, nowNaive, startOfDay } from './naive.js';
 import { Flow, flowOf, sumFlow } from './flow.js';
+import { Suggested, suggest } from './guess.js';
 import { LoadEvent, detectLoads } from './appliances.js';
 import { Action, Hero, REASON, buildActions, buildHero } from './voice.js';
 import type { InverterClient, PlantInfo } from './inverter.js';
@@ -64,6 +65,8 @@ export interface Plan {
   };
   /** The inverter is online but sends nothing this app can read as power. */
   unreadable: boolean;
+  /** Settings the app worked out by itself because nobody entered them. */
+  assumed: string[];
   assessment: Assessment;
   calibration: number;
   today: DayReport;
@@ -94,6 +97,8 @@ export interface PlanInputs {
   weatherError: string | null;
   plantName?: string;
   unreadable?: boolean;
+  /** Sizes nobody entered, worked out from the inverter: used until the person sets their own. */
+  assumed?: string[];
 }
 
 /** Everything the app shows about one day of samples. */
@@ -191,6 +196,12 @@ export function composePlan(i: PlanInputs): Plan {
     } : null;
   const voice = { now: i.now, latest: liveOut, today: todayRep, yesterday: yesterdayRep, hours: sim, trimW, unreadable: !liveOut && !!i.unreadable };
 
+  const actions = buildActions({ ...voice, settings: s, windows, outlook, calibration: calib, usualW: latest && days.some((d) => d.length > 100) ? profile[hourOf(latest.ts)] : null, costly: costly ?? null });
+  const guessed = (i.assumed ?? []).filter((k) => k !== 'inverterKw');
+  if (guessed.length) {
+    const what = [guessed.includes('panelKw') && `${s.panelKw} kW of panels`, guessed.includes('batteryKwh') && `a ${s.batteryKwh} kWh battery`].filter(Boolean).join(' and ');
+    actions.push({ when: 'Once', tone: 'info', title: 'Check your system size', body: `The app is assuming ${what}, worked out from your inverter's readings. Put the real sizes in settings for a better forecast.` });
+  }
   return {
     generatedAt: fmtFull(i.now),
     plantName: i.plantName ?? '',
@@ -200,6 +211,7 @@ export function composePlan(i: PlanInputs): Plan {
     weatherError: i.weatherError,
     latest: liveOut,
     unreadable: !liveOut && !!i.unreadable,
+    assumed: i.assumed ?? [],
     assessment: assess(latest, sim, s, profile, i.now, trimW),
     calibration: Math.round(calib * 100) / 100,
     today: todayRep,
@@ -210,9 +222,16 @@ export function composePlan(i: PlanInputs): Plan {
     bigLoads: { today: bigToday, yesterday: bigYest },
     recommendations: recs,
     hero: buildHero(voice),
-    actions: buildActions({ ...voice, settings: s, windows, outlook, calibration: calib, usualW: latest && days.some((d) => d.length > 100) ? profile[hourOf(latest.ts)] : null, costly: costly ?? null }),
+    actions,
     days: details,
   };
+}
+
+/** Fills sizes nobody entered from what the inverter reports and from its readings. */
+export function withGuesses(s: EnergySettings, g: Suggested): { settings: EnergySettings; assumed: string[] } {
+  const out = { ...s }, assumed: string[] = [];
+  for (const k of ['panelKw', 'batteryKwh', 'inverterKw'] as const) if (!(s[k] > 0) && g[k]) { out[k] = g[k]!; assumed.push(k); }
+  return { settings: out, assumed };
 }
 
 export interface PlanDeps {
@@ -263,7 +282,7 @@ export class PlanService {
   }
 
   private async build(): Promise<Plan> {
-    const settings = this.d.getSettings();
+    const stored = this.d.getSettings();
     const now = this.nowN();
     const inv = this.d.inverter;
     const [t0, t1, t2, liveR, plantR, ...olderR] = await Promise.allSettled([
@@ -274,6 +293,8 @@ export class PlanService {
     if (t0.status === 'rejected') throw t0.reason;
     const plant: PlantInfo = plantR.status === 'fulfilled' ? plantR.value : { name: '', city: '', province: '', country: '', lat: null, lon: null, nominalPowerW: null };
 
+    const past = (r: PromiseSettledResult<unknown>) => (r.status === 'fulfilled' ? (r.value as Sample[]) : []);
+    const { settings, assumed } = withGuesses(stored, suggest(plant, liveR.status === 'fulfilled' ? liveR.value.readings : {}, [t0.value, past(t1), past(t2), ...olderR.map(past)]));
     let location: Plan['location'] = null, forecast: HourForecast[] | null = null, weatherError: string | null = null;
     if (missingForPlanning(settings).length === 0) {
       try {
@@ -285,7 +306,7 @@ export class PlanService {
     }
 
     const plan = composePlan({
-      settings, now,
+      settings, now, assumed,
       today: t0.value,
       yesterday: t1.status === 'fulfilled' ? t1.value : [],
       dayBefore: t2.status === 'fulfilled' ? t2.value : [],

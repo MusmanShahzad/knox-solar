@@ -6,6 +6,8 @@ import { InverterClient, parseHistory, parseLive } from './inverter.js';
 import { MockTransport } from './mock.js';
 import { composePlan, dayDetail } from './plan.js';
 import { n, settings } from './helpers.test-util.js';
+import { batteryKwhFrom, suggest } from './guess.js';
+import { MockWorld } from './mock.js';
 
 const TITLES = ['id', 'Timestamp', 'SN', 'Date Time', 'Machine type', 'Grid voltage', 'Grid frequency', 'PV1 Input voltage', 'PV1 Input Power', 'PV2 Input Power', 'Battery Voltage', 'Battery Capacity',
   'Battery Discharging Current', 'Battery Charging Current', 'AC output voltage', 'Output load percent', 'AC output active power', 'Back To Discharge Voltage'];
@@ -62,4 +64,33 @@ test('several inverters on one account: listed, and the chosen one is followed',
   assert.deepEqual([(await inv.device()).serial, (await inv.devices())[0].plugs.map((g) => g.inverters[0].current)], ['MOCKSN0002', [false, true]]);
   want = 'gone,1,1,x'; inv.forget();
   assert.equal((await inv.device()).serial, 'MOCKSN0001', 'falls back to the first when the chosen one is gone');
+});
+
+test('the system describes itself: inverter size exactly, panels and battery as estimates', async () => {
+  const t = new MockTransport(() => n('2026-12-17 15:20:00')), inv = new InverterClient(t, undefined, () => n('2026-12-17 15:20:00'));
+  const days = await Promise.all(['2026-12-17', '2026-12-16', '2026-12-15', '2026-12-14'].map((d) => inv.history(d)));
+  const kwh = batteryKwhFrom(days)!;
+  assert.ok(Math.abs(kwh - 4.8) <= 1, `the simulated battery is 4.8 kWh, estimated ${kwh}`);
+  const plant = { name: '', city: 'Lahore', province: '', country: '', lat: null, lon: null, nominalPowerW: 5000 };
+  assert.deepEqual(suggest(plant, { 'AC output rating active power': { value: '6200', unit: 'W' } }, days), { panelKw: 5, batteryKwh: kwh, inverterKw: 6.2, city: 'Lahore', estimated: ['batteryKwh'] });
+  const peak = Math.max(...days.flat().map((s) => s.pvW)) / 1000;
+  const guess = suggest({ ...plant, nominalPowerW: null, city: '' }, {}, days);
+  assert.deepEqual([guess.panelKw, guess.inverterKw, guess.city, guess.estimated], [Math.round((peak / 0.8) * 10) / 10, undefined, undefined, ['panelKw', 'batteryKwh']]);
+  assert.deepEqual(suggest(null, {}, []), { estimated: [] });
+  assert.equal(batteryKwhFrom([days[0].map((s) => ({ ...s, battPct: 80 }))]), null, 'a level that never moves says nothing');
+  void MockWorld;
+});
+
+test('with nothing entered, the forecast still works from sizes the app worked out', async () => {
+  const now = () => n('2026-12-17 15:20:00'), t = new MockTransport(now), inv = new InverterClient(t, undefined, now);
+  let s = settings({ panelKw: 0, batteryKwh: 0, inverterKw: 0 });
+  const { PlanService } = await import('./plan.js'), { MockWeather } = await import('./mock.js');
+  const plans = new PlanService({ inverter: inv, weather: new MockWeather(t.world), getSettings: () => s, now });
+  const p = await plans.plan();
+  assert.deepEqual([p.needsSetup, p.assumed, p.settings.panelKw], [[], ['panelKw', 'batteryKwh'], 5]);
+  assert.ok(p.forecast.hours.length > 0 && Math.abs(p.settings.batteryKwh - 4.8) <= 1);
+  assert.match(p.actions.at(-1)!.body, /assuming 5 kW of panels and a [\d.]+ kWh battery/);
+  s = settings({ panelKw: 3, batteryKwh: 7 }); plans.invalidate();
+  const q = await plans.plan();
+  assert.deepEqual([q.assumed, q.settings.panelKw, q.settings.batteryKwh, q.actions.some((a) => /system size/.test(a.title))], [[], 3, 7, false]);
 });

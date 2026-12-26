@@ -473,10 +473,20 @@ $('refresh').addEventListener('click', () => refresh(true));
 // Settings
 async function openSettings() {
   const f = $('settings-form');
-  $('settings-msg').textContent = '';
+  $('settings-msg').textContent = ''; $('guess-note').hidden = true;
   try {
     const s = await api('/api/settings');
     for (const el of f.elements) if (el.name) el.value = el.name === 'performanceRatioPct' ? Math.round(s.performanceRatio * 100) : (s[el.name] ?? '');
+    // Empty fields are filled in from what the inverter reports; the person checks and saves.
+    const g = s.suggested ?? {}, names = { inverterKw: 'inverter size', panelKw: 'panel size', batteryKwh: 'battery size', city: 'city' }, exact = [], rough = [];
+    for (const k of Object.keys(names)) {
+      if (g[k] === undefined || (k === 'city' ? s.city || s.latitude !== null : s[k] > 0)) continue;
+      f.elements[k].value = g[k];
+      (g.estimated?.includes(k) ? rough : exact).push(names[k]);
+    }
+    const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0]);
+    $('guess-note').hidden = !exact.length && !rough.length;
+    $('guess-note').textContent = `${exact.length ? `Filled in from your inverter: ${list(exact)}. ` : ''}${rough.length ? `Estimated from your last few days of readings: ${list(rough)}. Correct ${rough.length > 1 ? 'them' : 'it'} if you know the real size. ` : ''}Save to use ${exact.length + rough.length > 1 ? 'them' : 'it'}.`;
   } catch (e) { $('settings-msg').textContent = e.message; }
   $('settings').showModal();
   $('settings').scrollTop = 0;

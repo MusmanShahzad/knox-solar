@@ -42,6 +42,9 @@ function numOrNull(v: unknown): number | null {
   return null;
 }
 
+/** Loggers now and then send a garbled value such as 538%. */
+const pct = (v: number | null) => (v !== null && v >= 0 && v <= 100 ? v : null);
+
 /** Models name the same reading differently ("AC Output Active Power", "AC output active power"): compare without case or spacing. */
 export const plainName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
 const MODE_FIELDS = ['model', 'operatingmode', 'operationmode', 'workingmode', 'workmode', 'workstate', 'workingstate', 'invertermode'];
@@ -80,7 +83,7 @@ function toSample(get: (plain: string) => unknown): Sample | null {
   const returnV = num('backtodischargevoltage', 'batteryredischargevoltage');
   const s: Sample = {
     ts, pvW, loadW,
-    battPct: num('batterycapacity', 'batterysoc', 'batterypercentage', 'batterylevel'),
+    battPct: pct(num('batterycapacity', 'batterysoc', 'batterypercentage', 'batterylevel')),
     loadPct: num('outputloadpercent', 'loadpercent', 'loadpercentage'),
     gridV,
     onBattery: mode !== 'grid',

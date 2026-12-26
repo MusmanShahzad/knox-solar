@@ -1,4 +1,5 @@
 /** The HTTP API and the web version of the app. */
+import { suggest } from './guess.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -89,7 +90,12 @@ export function createHandler(d: AppDeps) {
             time: hhmm(l.ts), ageMin: Math.max(0, Math.round((u.now() - l.ts) / 60)),
           } : { source: null });
         }
-        case 'GET /api/settings': return send(200, u.settings);
+        case 'GET /api/settings': {
+          // What the inverter itself can tell, for filling in the form. Never fails the request.
+          const today = u.now(), suggested = await Promise.all([u.inverter.plant(), u.inverter.live(), ...[0, 1, 2, 3, 4].map((k) => u.inverter.history(dateStr(today - k * 86400)).catch(() => []))])
+            .then(([plant, live, ...days]) => suggest(plant, live.readings, days)).catch(() => ({ estimated: [] }));
+          return send(200, { ...u.settings, suggested });
+        }
         case 'GET /api/alerts': return send(200, { alerts: u.alerts.list() });
         case 'GET /api/day': {
           const date = url.searchParams.get('date') ?? '', today = dateStr(u.now());
