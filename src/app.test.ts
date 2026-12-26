@@ -271,6 +271,8 @@ test('devices: listed per account, another plug can be added and chosen, the dem
     const t = await a.login('ali'), sara = await a.login('sara'), list = async (who = t) => (await a.call('GET /api/devices', who)).json.plants[0].plugs;
     assert.equal((await a.call('GET /api/devices')).status, 401);
     assert.deepEqual((await list()).map((g: any) => [g.plug, g.inverters[0].current]), [['W0000000000001', true]]);
+    const glance = (await list())[0].inverters[0].now;
+    assert.ok(glance && ['wapda', 'solar', 'battery'].includes(glance.source) && glance.loadW > 0 && glance.battPct > 0 && glance.ageMin < 10, 'each inverter comes with a glance at what it is doing');
     for (const [body, status, say] of [[{ plug: 'short' }, 400, /printed on the Wi-Fi plug/], [{ plug: 'W0000000000001' }, 409, /already on your account/], [{ plug: 'X0099999999999' }, 422, /already belongs/], [{ plug: 'W0012345678901', name: '<b>' }, 400, /letters and numbers/]] as const) {
       const r = await a.call('POST /api/plug', t, body); assert.equal(r.status, status); assert.match(r.json.error, say);
     }

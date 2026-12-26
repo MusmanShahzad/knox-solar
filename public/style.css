@@ -326,3 +326,15 @@ body[data-hero] .hero .wrap{padding-bottom:4px}
 .choices .order{width:84px}
 .choices .ico{width:26px;height:26px}
 .choices .ico:not(:first-child){width:22px}.choices .ico:nth-child(3){width:18px}
+
+/* Choosing between inverters */
+.plantbtn{flex:1;min-width:0;display:flex;align-items:center;gap:4px;min-height:44px;color:#fff;text-align:left}
+.plantbtn .plant{flex:0 1 auto}
+.plantbtn svg{flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+body:not([data-tab=now]) .plantbtn{pointer-events:none}body:not([data-tab=now]) .plantbtn svg{display:none}
+#devs .devices{margin:12px 0 4px;max-height:52vh;overflow:auto}
+#devs .devices li{background:var(--field)}
+#devs .devices button.row{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;min-height:44px}
+#devs .devices .state{display:block;color:var(--ink-2);font-size:.95rem}
+#devs-all:empty{display:none}
+.devices .glance{flex-basis:100%;color:var(--ink-2);font-size:.95rem}

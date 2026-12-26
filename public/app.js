@@ -318,6 +318,33 @@ async function loadInverter() {
 }
 
 
+// One line about an inverter, for telling several apart.
+const glance = (d, g) => (d.now ? `${d.now.battPct == null ? '' : `Battery ${Math.round(d.now.battPct)}%, `}house ${watts(d.now.loadW)}, ${d.now.source === 'wapda' ? 'on WAPDA' : d.now.source === 'solar' ? 'on the sun' : 'on battery'}${d.now.ageMin > 45 ? ', old reading' : ''}` : g.online === false ? 'Offline' : 'No reading yet');
+const allInverters = () => (devices ?? []).flatMap((p) => p.plugs.flatMap((g) => g.inverters.map((d) => ({ d, g, p }))));
+// The quick chooser behind the house name.
+function renderSwitcher() {
+  const all = allInverters(), live = all.filter((x) => x.d.now);
+  $('devs-list').innerHTML = !devices ? (devError ? `<li><span>${esc(devError)}</span></li>` : `<li aria-hidden="true">${sk('60%', 18)}${sk('90%')}</li>`) : all.length ? all.map(({ d, g, p }) => `<li class="${d.current ? 'here' : ''}"><button type="button" class="row" data-key="${esc(d.key)}"${d.current ? ' disabled' : ''}><span><b>${esc(g.name && g.name !== g.plug ? g.name : p.name || 'Inverter')}</b><span class="state">${esc(nb(glance(d, g)))}</span><span class="state">Inverter ${esc(d.serial)}</span></span>${d.current ? '<em>Showing</em>' : '<span class="text">Show</span>'}</button></li>`).join('') : '<li><span>No inverter on this account yet.</span></li>';
+  const sum = (k) => live.reduce((a, x) => a + x.d.now[k], 0);
+  $('devs-all').textContent = live.length > 1 ? nb(`All ${live.length} together: sun ${watts(sum('pvW'))}, house ${watts(sum('loadW'))}, WAPDA ${watts(sum('gridW'))}.`) : all.length === 1 ? 'This account has one inverter. More appear here when you add a Wi-Fi plug.' : '';
+  $('devs-add').hidden = session === 'demo';
+}
+async function switchTo(key) {
+  try { await api('/api/device', { method: 'PUT', body: { key }, timeout: 60000 }); } catch (err) {
+    if (err instanceof SignedOut) return signedOut(err.message);
+    devError = err.message; devices = null; renderDevices(); return renderSwitcher();
+  }
+  // Everything on screen belongs to the other inverter: start again.
+  plan = null; inv = null; devices = null; otherDay = null; dayIndex = null; store.set('plan', null);
+  if ($('devs').open) $('devs').close();
+  render(); renderInverter(); feedWidget();
+  await Promise.all([load(true), loadInverter(), loadDevices()]);
+}
+$('plant-btn').addEventListener('click', () => { renderSwitcher(); $('devs').showModal(); loadDevices(true).then(renderSwitcher); });
+$('devs-close').addEventListener('click', () => $('devs').close());
+$('devs-add').addEventListener('click', () => { $('devs').close(); setSub('inverter', 'devices', false); show('inverter'); $('add-plug').open = true; });
+$('devs-list').addEventListener('click', (e) => { const b = e.target.closest('button[data-key]'); if (b) { b.disabled = true; switchTo(b.dataset.key); } });
+
 // Every plug and inverter on the Knox account
 function renderDevices() {
   const el = $('devices');
@@ -326,26 +353,14 @@ function renderDevices() {
   const many = devices.length > 1;
   el.innerHTML = devices.map((p) => `${many ? `<h3>${esc(p.name || 'Plant')}</h3>` : ''}<ul class="devices">${p.plugs.length ? p.plugs.map((g) => `<li class="${g.inverters.some((d) => d.current) ? 'here' : ''}">
     <div><b>${esc(g.name && g.name !== g.plug ? g.name : 'Wi-Fi plug')}</b><span>${esc(g.plug)}${g.online === null ? '' : g.online ? ', online' : ', offline'}</span></div>
-    ${g.inverters.length ? g.inverters.map((d) => `<div class="inv"><span>Inverter ${esc(d.serial)}</span>${d.current ? '<em>Showing now</em>' : `<button class="text inline" data-key="${esc(d.key)}">Show this one</button>`}</div>`).join('') : '<div class="inv"><span>No inverter seen behind this plug yet. A new plug can take 15 minutes.</span></div>'}</li>`).join('') : '<li><span>No Wi-Fi plug on this plant yet.</span></li>'}</ul>`).join('') || '<p class="none">Knox lists no plant on this account.</p>';
+    ${g.inverters.length ? g.inverters.map((d) => `<div class="inv"><span>Inverter ${esc(d.serial)}</span>${d.current ? '<em>Showing now</em>' : `<button class="text inline" data-key="${esc(d.key)}">Show this one</button>`}<span class="glance">${esc(nb(glance(d, g)))}</span></div>`).join('') : '<div class="inv"><span>No inverter seen behind this plug yet. A new plug can take 15 minutes.</span></div>'}</li>`).join('') : '<li><span>No Wi-Fi plug on this plant yet.</span></li>'}</ul>`).join('') || '<p class="none">Knox lists no plant on this account.</p>';
 }
 async function loadDevices(force = false) {
   if (devices && !force) return;
   try { devices = (await api('/api/devices', { timeout: 60000 })).plants; devError = ''; } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); devError = e.message; }
   renderDevices();
 }
-$('devices').addEventListener('click', async (e) => {
-  const b = e.target.closest('button[data-key]');
-  if (!b) return;
-  b.disabled = true;
-  try { await api('/api/device', { method: 'PUT', body: { key: b.dataset.key }, timeout: 60000 }); } catch (err) {
-    if (err instanceof SignedOut) return signedOut(err.message);
-    devError = err.message; devices = null; return renderDevices();
-  }
-  // Everything on screen belongs to the other inverter: start again.
-  plan = null; inv = null; devices = null; otherDay = null; dayIndex = null; store.set('plan', null);
-  renderInverter(); feedWidget();
-  await Promise.all([load(true), loadInverter(), loadDevices()]);
-});
+$('devices').addEventListener('click', (e) => { const b = e.target.closest('button[data-key]'); if (b) { b.disabled = true; switchTo(b.dataset.key); } });
 $('plug-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target.elements, msg = $('plug-msg');

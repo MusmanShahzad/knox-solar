@@ -166,8 +166,10 @@ export interface DeviceInfo { plug: string; serial: string; online: boolean | nu
 /** Everything on the account: plants, their Wi-Fi plugs, and the inverters behind each plug. */
 export interface PlantDevices {
   id: string; name: string;
-  plugs: Array<{ plug: string; name: string; online: boolean | null; inverters: Array<{ key: string; serial: string; current: boolean }> }>;
+  plugs: Array<{ plug: string; name: string; online: boolean | null; inverters: Array<{ key: string; serial: string; current: boolean; now: DeviceNow | null }> }>;
 }
+/** One inverter at a glance, for choosing between several. */
+export interface DeviceNow { battPct: number | null; pvW: number; loadW: number; gridW: number; source: 'wapda' | 'solar' | 'battery'; ageMin: number }
 interface Tree { plant: any; plugs: Array<{ c: any; devs: any[] }> }
 const keyOf = (pn: string, d: any) => [pn, d?.devcode, d?.devaddr, d?.sn].map((v) => (v === undefined || v === null ? '' : String(v))).join(',');
 const onlineOf = (v: unknown) => { const n = numOrNull(v); return n === null ? null : n === 0; };
@@ -230,13 +232,21 @@ export class InverterClient {
   async devices(): Promise<PlantDevices[]> {
     const [tree, now] = await Promise.all([this.tree(), this.chain().catch(() => null)]);
     const current = now ? keyOf(now.pn, now.dev) : '';
-    return tree.map((t) => ({
+    // A glance at each inverter (the first eight), asked for together.
+    let budget = 8;
+    const glance = (pn: string, d: any): Promise<DeviceNow | null> => {
+      if (budget-- <= 0) return Promise.resolve(null);
+      const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+      return this.cached(`now:${keyOf(pn, d)}`, LIVE_TTL_S, async () => parseLive(await this.t.call('queryDeviceLastData', { pn, devcode: s(d.devcode), sn: s(d.sn), devaddr: s(d.devaddr) })).sample)
+        .then((x) => (x ? { battPct: x.battPct, pvW: Math.round(x.pvW), loadW: Math.round(x.loadW), gridW: Math.round(x.gridW ?? (x.onBattery ? 0 : x.loadW)), source: !x.onBattery ? 'wapda' as const : x.pvW >= x.loadW && x.pvW > 15 ? 'solar' as const : 'battery' as const, ageMin: Math.max(0, Math.round((this.nowN() - x.ts) / 60)) } : null), (e) => { if (e instanceof LoginRefused) throw e; return null; });
+    };
+    return Promise.all(tree.map(async (t) => ({
       id: String(t.plant.pid), name: String(t.plant.name ?? ''),
-      plugs: t.plugs.map(({ c, devs }) => ({
+      plugs: await Promise.all(t.plugs.map(async ({ c, devs }) => ({
         plug: String(c.pn), name: String(c.alias ?? c.name ?? ''), online: onlineOf(c.status),
-        inverters: devs.map((d) => ({ key: keyOf(String(c.pn), d), serial: String(d.sn ?? ''), current: keyOf(String(c.pn), d) === current })),
-      })),
-    }));
+        inverters: await Promise.all(devs.map(async (d) => ({ key: keyOf(String(c.pn), d), serial: String(d.sn ?? ''), current: keyOf(String(c.pn), d) === current, now: await glance(String(c.pn), d) }))),
+      }))),
+    })));
   }
 
   /** Puts another Wi-Fi plug on the account's plant. Sent once. */

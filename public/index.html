@@ -13,7 +13,7 @@
 <body data-state="waiting">
 <div class="appbar" id="appbar">
   <div class="wrap topline">
-    <span class="plant" id="plant">Knox Solar</span>
+    <button type="button" class="plantbtn" id="plant-btn" aria-label="Choose an inverter"><span class="plant" id="plant">Knox Solar</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
     <button class="quiet" id="refresh" aria-label="Refresh now"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.1-5M19 4.5V8h-3.5"/></svg><span id="age">Connecting</span></button>
     <button class="quiet square" id="open-settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
   </div>
@@ -163,6 +163,13 @@
     <p class="formerror" id="settings-msg" role="alert"></p>
     <div class="buttons" id="settings-save"><button type="submit" class="solid">Save changes</button></div>
   </form>
+</dialog>
+
+<dialog id="devs" class="confirm" aria-labelledby="devs-title">
+  <h2 id="devs-title">Your inverters</h2>
+  <p class="none" id="devs-all"></p>
+  <ul class="devices" id="devs-list"></ul>
+  <div class="buttons"><button type="button" class="text" id="devs-add">Add a Wi-Fi plug</button><button type="button" class="text" id="devs-close">Close</button></div>
 </dialog>
 
 <dialog id="confirm" class="confirm" aria-labelledby="confirm-title">
