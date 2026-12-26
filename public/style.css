@@ -16,7 +16,7 @@
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
 html{font-size:17px;-webkit-text-size-adjust:100%}
-body{font-family:"Anek Latin","Noto Nastaliq Urdu","Noto Naskh Arabic",sans-serif;line-height:1.4;color:var(--ink);background:var(--page);min-height:100vh;padding-bottom:calc(58px + var(--bottom))}
+body{font-family:"Anek Latin","Noto Nastaliq Urdu","Noto Naskh Arabic",sans-serif;line-height:1.4;color:var(--ink);background:var(--page);min-height:100vh;padding-bottom:calc(74px + var(--bottom))}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0}
 h2{font-size:1.4rem;font-weight:700;font-stretch:88%;line-height:1.15;margin-bottom:.7rem}
@@ -26,17 +26,18 @@ small{font-size:.86rem;color:var(--ink-2);font-weight:400}
 .wrap{width:100%;max-width:1080px;margin-inline:auto;padding-inline:20px}
 
 /* The ground is the answer: cobalt is free, brick is WAPDA. */
-.hero{background:var(--ground);color:#fff;padding-top:var(--top);transition:background-color .5s}
+.appbar{position:sticky;top:0;z-index:6;background:var(--ground);color:#fff;padding-top:var(--top);transition:background-color .5s}
+.hero{background:var(--ground);color:#fff;transition:background-color .5s}
 body{--ground:var(--cobalt)}
 body[data-state=wapda]{--ground:var(--brick)}
 body[data-state=stale],body[data-state=waiting]{--ground:var(--slate)}
-.topline{display:flex;align-items:center;gap:4px;min-height:56px}
+.topline{display:flex;align-items:center;gap:4px;min-height:52px}
 .plant{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.quiet{min-height:44px;padding:0 10px;color:#fff;opacity:.86;font-size:.92rem;border-radius:8px}
+.quiet{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;color:#fff;opacity:.9;font-size:.92rem;border-radius:8px}
 .quiet.square{width:44px;padding:0;display:grid;place-items:center;margin-right:-10px;opacity:1}
 .quiet svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .quiet[aria-busy=true]{opacity:.5}
-h1{font-size:clamp(2.7rem,12.4vw,5rem);font-weight:760;font-stretch:75%;line-height:.94;letter-spacing:-.008em;padding-top:14px;max-width:13ch;text-wrap:balance}
+h1{font-size:clamp(2.7rem,12.4vw,5rem);font-weight:760;font-stretch:75%;line-height:.94;letter-spacing:-.008em;padding-top:8px;max-width:13ch;text-wrap:balance}
 .lede{font-size:1.1rem;line-height:1.35;padding:12px 0 18px;max-width:42ch}
 body:not([data-tab=now]) h1{font-size:clamp(2.2rem,9.6vw,3.6rem);max-width:17ch}
 .onhero{background:#fff;color:var(--cobalt-deep);font-weight:650;min-height:46px;padding:0 18px;border-radius:8px;margin-bottom:22px}
@@ -74,17 +75,34 @@ body:not([data-tab=now]) h1{font-size:clamp(2.2rem,9.6vw,3.6rem);max-width:17ch}
 @media (prefers-color-scheme:dark){.chart .t-sun{fill:#FFD477}.chart .levelline,.chart .dot{stroke:#7FD6CF}}
 .readout{font-size:.95rem;min-height:1.4em;padding-top:8px}
 
-/* Tabs: a sun comes up over the section you are in. */
-.tabs{position:fixed;inset:auto 0 0;z-index:5;display:flex;background:var(--cobalt-deep);padding-bottom:var(--bottom)}
-.tabs button{position:relative;flex:1;min-height:58px;color:#C4D0EE;font-weight:600;font-size:1rem;overflow:hidden}
-.tabs button[aria-current]{color:#fff}
-.tabs button[aria-current]::before{content:"";position:absolute;left:50%;top:0;width:26px;height:13px;margin-left:-13px;border-radius:0 0 13px 13px;background:var(--marigold)}
-.tabs i{position:absolute;margin:2px 0 0 5px;width:9px;height:9px;border-radius:50%;background:#FF7A55}
+/* Bottom navigation: icon over label, the current section in a tinted pill */
+.tabs{position:fixed;inset:auto 0 0;z-index:5;display:flex;background:var(--field);border-top:1px solid var(--rule);padding:6px 6px calc(6px + var(--bottom));box-shadow:0 -8px 24px rgb(13 26 58/.10);--tint:#DCE6FA}
+.tabs button{flex:1;display:grid;justify-items:center;align-content:center;gap:3px;min-height:56px;color:var(--ink-2);font-weight:600;font-size:.78rem;letter-spacing:.01em}
+.tabs .pill{position:relative;display:grid;place-items:center;width:58px;height:30px;border-radius:15px;transition:background-color .2s}
+.tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tabs button[aria-current]{color:var(--ink);font-weight:700}
+.tabs button[aria-current] .pill{background:var(--tint)}
+.tabs i{position:absolute;top:1px;right:13px;width:10px;height:10px;border-radius:50%;background:#E5532D;border:2px solid var(--field)}
+@media (prefers-color-scheme:dark){.tabs{--tint:#2C4A9E;box-shadow:0 -8px 24px rgb(0 0 0/.35)}}
+
+/* Sub-sections inside a page: one row of choices that stays in reach */
+.seg{position:sticky;top:calc(52px + var(--top));z-index:4;display:flex;gap:6px;margin:-10px -4px 0;padding:10px 4px;background:var(--page)}
+.seg button{flex:1;min-height:42px;padding:0 6px;border-radius:21px;border:1.5px solid var(--rule);font-weight:600;color:var(--ink-2);white-space:nowrap}
+.seg button[aria-selected=true]{background:var(--ink);border-color:var(--ink);color:var(--page);font-weight:650}
+.sub{display:grid;gap:34px;align-content:start;max-width:720px}
+.sub[data-group=days]{display:block}
+.sub[data-group=days] section+section{margin-top:34px}
+.hint{margin:-14px 0 26px}
+#usage-day{margin:0 0 18px;font-weight:600}
+.daynav{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.daynav h2{flex:1;margin:0;text-align:center}
+.step{width:44px;height:44px;border-radius:50%;border:1.5px solid var(--rule);font-size:1.6rem;line-height:1;color:var(--ink);display:grid;place-items:center;padding-bottom:4px}
+.step:disabled{opacity:.35}
 
 .tab{padding-block:26px 34px}
 .tab,.col{display:grid;gap:34px;align-content:start}
+#tab-days,#tab-inverter{gap:18px}
 #sun-block,#push{gap:0}
-#tab-days .col{gap:0}#tab-days .col>section+section{margin-top:34px}
 
 /* Where the power comes from and goes */
 .flow{max-width:480px;margin-inline:-6px}
@@ -183,7 +201,7 @@ select{font:inherit;color:inherit;width:100%;min-height:48px;padding:0 10px;back
 .q{font-weight:650;font-size:1.15rem;line-height:1.3;margin-top:8px}
 .a{white-space:pre-wrap;overflow-wrap:anywhere;max-width:62ch}
 .a.err{color:var(--bad)}
-#ask-form{display:flex;gap:8px;position:sticky;bottom:calc(66px + var(--bottom));background:var(--page);padding-block:8px}
+#ask-form{display:flex;gap:8px;position:sticky;bottom:calc(76px + var(--bottom));background:var(--page);padding-block:8px}
 
 /* Controls */
 input{width:100%;min-height:48px;padding:0 13px;background:var(--field);border:1.5px solid var(--rule);border-radius:8px}
@@ -211,14 +229,13 @@ summary::before{content:"+";font-size:1.4rem;width:1ch}details[open] summary::be
 
 @media (max-width:359px){.timetable li{grid-template-columns:86px 1fr;gap:0 10px}}
 @media (min-width:860px){
-  body{padding-bottom:0}
-  .tabs{position:sticky;inset:0 0 auto;padding:0 max(20px,calc((100vw - 1080px)/2 + 20px));gap:8px}
-  .tabs button{flex:0 0 auto;min-width:92px;min-height:52px}
-  #tab-now,#tab-days,#tab-inverter{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:64px}
+  body{padding-bottom:104px}
+  .tabs{left:50%;right:auto;bottom:16px;transform:translateX(-50%);width:520px;border:1px solid var(--rule);border-radius:22px;padding:6px}
+  #tab-now{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:64px}
   #tab-alerts{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:64px}#push{order:2}
+  .seg{max-width:720px}
   .timetable li{grid-template-columns:150px 1fr}
-  #day-chart{margin-inline:0}
-  #ask-form{bottom:0}
+  #ask-form{bottom:104px}
   .confirm{margin:auto;border-radius:12px;padding:28px}
   .sheet{width:560px;height:auto;max-height:92vh;margin:auto;border-radius:12px;padding:30px}
   .sheet.cobalt h2{padding-top:0}
@@ -265,3 +282,10 @@ body[data-loading] #lede{padding:0;margin:12px 0 18px}
 .review.bad i{border-radius:3px;background:var(--bad)}
 .review b{font-weight:650;font-size:1.05rem;line-height:1.3}
 .review p{color:var(--ink-2);line-height:1.38}
+
+/* Settings as three short pages */
+.sheethead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sheet .seg{position:static;margin:0;padding:0;background:none}
+.sheet .sub{gap:20px;max-width:none}
+.sheet .sub .account:first-child{border-top:0;padding-top:0}
+#settings-save{position:sticky;bottom:calc(-24px - var(--bottom));background:var(--page);padding:12px 0 calc(12px + var(--bottom));margin-top:-8px;border-top:1px solid var(--rule)}

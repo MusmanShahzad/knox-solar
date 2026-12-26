@@ -25,12 +25,22 @@ let session = store.get('session') || '';
 for (const old of ['dashboardKey', 'serverUrl', 'lastPlan', 'plan2']) store.set(old, null); // from earlier versions
 let plan = null, health = {}, alerts = [], push = { server: null, phone: null, error: '' };
 let tab = 'now', dayIndex = null, trouble = null, loading = false, started = false, chat = [];
+// Sub-sections inside Days, Inverter and Settings.
+const SUBS = { days: ['week', 'day', 'usage'], inverter: ['power', 'devices', 'health'], settings: ['system', 'tuning', 'account'] };
+const subs = Object.fromEntries(Object.entries(SUBS).map(([g, names]) => [g, names.includes(store.get(`sub-${g}`)) && g !== 'settings' ? store.get(`sub-${g}`) : names[0]]));
+function setSub(group, name, draw = true) {
+  subs[group] = name;
+  if (group !== 'settings') store.set(`sub-${group}`, name);
+  document.querySelectorAll(`.sub[data-group=${group}]`).forEach((el) => { el.hidden = el.dataset.sub !== name; });
+  document.querySelectorAll(`.seg[data-group=${group}] button`).forEach((b) => b.setAttribute('aria-selected', String(b.dataset.sub === name)));
+  if (group === 'settings') { $('settings-save').hidden = name === 'account'; $('settings').scrollTop = 0; } else if (draw) { scrollTo(0, 0); render(); if (group === 'inverter') renderInverter(); }
+}
 let inv = null, invError = '', otherDay = null, devices = null, devError = '', alertsLoaded = false;
 
 // Grey shapes where the content will be, while the inverter is being asked.
 const sk = (w, h = 16) => `<span class="skel" aria-hidden="true" style="width:${w};height:${h}px"></span>`;
 const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
-const FILLED = ['review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices', 'advanced'];
+const FILLED = ['usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices', 'advanced'];
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
@@ -91,6 +101,7 @@ function header() {
   }
   document.body.dataset.state = state;
   document.body.dataset.tab = tab;
+  document.querySelector('meta[name=theme-color]').content = { wapda: '#AF3A1C', stale: '#4A5876', waiting: '#4A5876' }[state] ?? '#1B3A8C';
   document.body.toggleAttribute('data-loading', tab === 'inverter' ? !inv && !invError : tab === 'now' || tab === 'days' ? !plan && !trouble : false);
   for (const [id, text] of [['title', nb(h.title)], ['lede', nb(h.body)]]) if ($(id).textContent !== text) $(id).textContent = text;
   $('hero-action').hidden = !action;
@@ -166,7 +177,7 @@ function renderDays() {
       <span class="bar">${grid > 0.05 ? `<i class="grid k-wapda" style="height:${(grid / max) * 100}%"></i>` : ''}<i class="own" style="height:${(own / max) * 100}%"></i></span><span class="day">${dateFmt(d.date, { weekday: 'short' })}</span></button>`;
   }).join('');
   $('week').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
-    dayIndex = +b.dataset.i; otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked; renderDays(); $('week').children[dayIndex].focus({ preventScroll: true });
+    dayIndex = +b.dataset.i; otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked; setSub('days', 'day');
   }));
 
   const group = (name, cls, list) => (list.length ? `<h3>${name}</h3><ul class="review ${cls}">${list.map((r) => `<li><i></i><div><b>${esc(nb(r.title))}</b><p>${esc(nb(r.body))}</p></div></li>`).join('')}</ul>` : '');
@@ -183,7 +194,9 @@ function renderDays() {
   $('day-flow').hidden = !has || !d.flow;
   if (has && d.flow) flowPicture($('day-flow'), d.flow, { battPct: null, format: (v) => `${v.toFixed(1)} kWh`, live: false, label: flowWords(d.flow, false) });
   $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = !has;
-  if (has && tab === 'days') {
+  $('usage-day').textContent = $('day-title').textContent;
+  $('day-prev').disabled = !!otherDay || dayIndex === 0; $('day-next').disabled = !otherDay && dayIndex === days.length - 1;
+  if (has && tab === 'days' && subs.days === 'day') {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
     timeline($('day-chart'), d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples })), { floorPct: plan.settings.batteryFloorPct, describe: say, onHour: (i) => { $('day-readout').textContent = nb(say(i)); } });
     if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide to read any hour.';
@@ -195,6 +208,15 @@ function renderDays() {
   $('day-loads').innerHTML = d.loads.length ? d.loads.map((e) => `<li><h3>${esc(guessName(e.guess))}</h3><span class="kwh">${e.kwh.toFixed(1)} kWh</span><p>${nb(`${watts(e.watts)} from ${hm(e.start)} ${e.ongoing ? 'and still running' : `to ${hm(e.end)}`}`)}. ${e.onGridPct >= 95 ? 'All on WAPDA.' : e.onGridPct >= 5 ? `${e.onGridPct}% on WAPDA.` : 'No WAPDA.'}</p></li>`).join('') + '<li class="none" style="display:block">Names are guesses from the size and length of each load.</li>' : `<li class="none" style="display:block">${has ? 'No big loads.' : 'No readings.'}</li>`;
 }
 
+function stepDay(by) {
+  if (!plan) return;
+  const n = plan.days.length;
+  dayIndex = otherDay ? n - 1 : Math.min(n - 1, Math.max(0, (dayIndex ?? n - 1) + by));
+  otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked;
+  renderDays();
+}
+$('day-prev').addEventListener('click', () => stepDay(-1));
+$('day-next').addEventListener('click', () => stepDay(1));
 $('day-pick').addEventListener('change', async (e) => {
   const date = e.target.value;
   if (!date || !plan) return;
@@ -366,7 +388,7 @@ async function change(id, value) {
 }
 $('power').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) change(b.dataset.id, b.dataset.value); });
 $('more').addEventListener('change', (e) => { if (e.target.value) change(e.target.dataset.id, e.target.value); });
-$('go-switch').addEventListener('click', () => show('inverter'));
+$('go-switch').addEventListener('click', () => { setSub('inverter', 'power', false); show('inverter'); });
 
 // Alerts and phone push
 function alertsHeadline() {
@@ -499,7 +521,7 @@ $('refresh').addEventListener('click', () => refresh(true));
 // Settings
 async function openSettings() {
   const f = $('settings-form');
-  $('settings-msg').textContent = ''; $('guess-note').hidden = true;
+  $('settings-msg').textContent = ''; $('guess-note').hidden = true; setSub('settings', 'system');
   try {
     const s = await api('/api/settings');
     for (const el of f.elements) if (el.name) el.value = el.name === 'performanceRatioPct' ? Math.round(s.performanceRatio * 100) : (s[el.name] ?? '');
@@ -527,6 +549,9 @@ $('settings-form').addEventListener('submit', async (ev) => {
   try { await api('/api/settings', { method: 'PUT', body }); $('settings').close(); await load(true); } catch (e) { $('settings-msg').textContent = e.message || 'Sign in again to do that.'; }
 });
 $('open-settings').addEventListener('click', openSettings);
+$('to-inverter').addEventListener('click', () => { $('settings').close(); setSub('inverter', 'power', false); show('inverter'); });
+document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setSub(seg.dataset.group, b.dataset.sub); }));
+for (const g of Object.keys(SUBS)) setSub(g, subs[g], false);
 $('leave-demo').addEventListener('click', () => signedOut());
 $('settings-cancel').addEventListener('click', () => $('settings').close());
 $('sign-out').addEventListener('click', async () => {
