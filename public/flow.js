@@ -13,7 +13,7 @@ const TOWER = '<path d="M-13 25L-5-14H5L13 25M-9.5 8L10.5 17M9.5 8L-10.5 17M-7-3
 /** Small stand-alone pictures for lists. */
 export const icon = (k) => `<svg class="ico ico-${k}" viewBox="-28 -28 56 56" width="30" height="30" aria-hidden="true">${k === 'sun' ? SUN : k === 'wapda' ? TOWER : '<rect x="-7" y="-25" width="14" height="6" rx="2"/><rect x="-16" y="-20" width="32" height="44" rx="6"/>'}</svg>`;
 
-export function flowPicture(el, f, { battPct, format, live, label }) {
+export function flowPicture(el, f, { battPct, format, live, label, idle = live ? 'not used' : 'none' }) {
   const min = live ? 15 : 0.05, max = Math.max(...PIPES.map(([k]) => f[k]), min);
   const on = (k) => f[k] >= min;
   const sun = f.sunToHouse + f.sunToBattery + f.unused, wapda = f.wapdaToHouse + f.wapdaToBattery;
@@ -32,7 +32,7 @@ export function flowPicture(el, f, { battPct, format, live, label }) {
     <g class="n-sun${sun >= min ? '' : ' off'}" transform="translate(50 46)">${SUN}</g>
     <text x="90" y="30"><tspan class="who">Sun</tspan> <tspan class="num">${format(sun)}</tspan></text>
     <g class="n-wapda${wapda >= min ? '' : ' off'}" transform="translate(50 244)">${TOWER}</g>
-    <text x="90" y="270"><tspan class="who">WAPDA</tspan> <tspan class="num">${wapda >= min ? format(wapda) : live ? 'off' : 'none'}</tspan></text>
+    <text x="90" y="270"><tspan class="who">WAPDA</tspan> <tspan class="num">${wapda >= min ? format(wapda) : idle}</tspan></text>
     <g class="n-batt"><rect x="166" y="92" width="28" height="9" rx="3"/><rect class="shell" x="148" y="100" width="64" height="88" rx="9"/>
       ${pct == null ? '<rect class="juice faint" x="150" y="102" width="60" height="84" rx="7"/>' : `<svg x="150" y="102" width="60" height="84"><rect class="juice" y="${84 - h}" width="60" height="${h}"/></svg><text class="pct${pct < 45 ? ' low' : ''}" x="180" y="152" text-anchor="middle">${Math.round(pct)}%</text>`}</g>
     <text x="180" y="210" text-anchor="middle" class="who">${pct == null ? 'Battery' : ''}</text>

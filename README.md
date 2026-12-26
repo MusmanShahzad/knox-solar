@@ -22,7 +22,9 @@ An Android app and website for homes with a Knox hybrid inverter.
 - **Tells you when to run heavy things,** like the AC, iron or water pump, using the weather forecast for your city.
 - **Shows what WAPDA costs you** and what used the most electricity.
 - **Sends alerts** when WAPDA takes over, the battery is running low, or the inverter is overloaded.
-- **Shows the inverter's faults, settings and every reading.**
+- **Shows the inverter's faults, settings and every reading,** with volts and watts for sun, house, battery and WAPDA.
+- **Lists every Wi-Fi plug and inverter on your account.** You can add a plug and choose which inverter to follow.
+- **Understands hybrids that mix sources,** where sun, battery and WAPDA run the house at the same moment.
 - **Has a home-screen widget** with big pictures: a sun, a battery or an electricity tower, plus the battery percentage.
 
 <img src="docs/widget.png" width="420" alt="The widget on solar, on battery and on WAPDA">
@@ -109,6 +111,7 @@ TypeScript with no framework. `npm test` runs the tests.
 | `src/transport.ts`, `inverter.ts` | Talking to the Knox/ShineMonitor service |
 | `src/controls.ts` | Which inverter settings may be changed, and what they mean |
 | `src/flow.ts` | Where power comes from and goes |
+| `src/inverter.ts` | Reads the inverter: live values, history, devices on the account |
 | `src/planner.ts`, `appliances.ts`, `voice.ts` | Forecast, load detection, wording |
 | `src/app.ts` | HTTP API |
 | `public/` | The app's screens |

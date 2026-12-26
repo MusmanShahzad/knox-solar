@@ -33,6 +33,8 @@ export interface EnergySettings {
   latitude: number | null;
   longitude: number | null;
   city: string;
+  /** Which inverter to follow when the account has several: "plug,devcode,devaddr,serial". Empty: the first. */
+  device: string;
 }
 
 export const DEFAULT_SETTINGS: EnergySettings = {
@@ -46,6 +48,7 @@ export const DEFAULT_SETTINGS: EnergySettings = {
   latitude: null,
   longitude: null,
   city: '',
+  device: '',
 };
 
 function fix(v: unknown, lo: number, hi: number, dflt: number): number {
@@ -71,6 +74,7 @@ export function sanitizeSettings(input: Partial<Record<keyof EnergySettings, unk
     latitude: coordsOk ? lat : null,
     longitude: coordsOk ? lon : null,
     city: typeof i.city === 'string' ? i.city.trim().slice(0, 80) : '',
+    device: typeof i.device === 'string' && /^[\w,.-]{1,90}$/.test(i.device) ? i.device : '',
   };
 }
 
@@ -93,7 +97,17 @@ export interface Sample {
   onBattery: boolean;
   /** Power going into the battery, when the inverter reports battery volts and amps. */
   chargeW?: number | null;
+  /** Power coming out of the battery, when reported. */
+  dischargeW?: number | null;
+  /** Power taken from WAPDA, on models that mix sources instead of reporting a mode. */
+  gridW?: number;
+  battV?: number | null;
+  /** The battery voltage at which the inverter goes back from WAPDA to the battery, when it reports one. */
+  returnV?: number | null;
 }
+
+/** Watts from WAPDA. Models that only report a mode run the whole house from it in line mode. */
+export const gridOf = (s: Sample): number => s.gridW ?? (s.onBattery ? 0 : s.loadW);
 
 /** Hours each sample "owns": until the next sample, capped. */
 export function durationsH(samples: Sample[]): number[] {
@@ -154,6 +168,7 @@ export interface DayReport {
 function classifySpan(avgPv: number, battStart: number | null, battAvg: number | null, floor: number): SpanReason {
   if (battAvg !== null && battAvg >= 95 && avgPv > SUN_W) return 'battery_full_on_grid';
   if (battStart !== null && battStart <= floor + 10) return 'battery_low';
+  if (battAvg !== null && battAvg >= floor + 25) return 'grid_priority';
   if (avgPv < SUN_W) return 'grid_priority';
   return 'solar_shortfall';
 }
@@ -184,7 +199,7 @@ export function analyzeDay(samples: Sample[], s: EnergySettings, date: string): 
     const d = dt[i];
     solarWh += p.pvW * d;
     loadWh += p.loadW * d;
-    if (!p.onBattery) { gridWh += p.loadW * d; gridH += d; }
+    if (!p.onBattery) { gridWh += gridOf(p) * d; gridH += d; }
     peakPv = Math.max(peakPv, p.pvW);
     peakLoad = Math.max(peakLoad, p.loadW);
     if (p.battPct !== null) {
@@ -199,9 +214,9 @@ export function analyzeDay(samples: Sample[], s: EnergySettings, date: string): 
   });
 
   const gridSpans: GridSpan[] = runs(samples, (p) => !p.onBattery).map(([a, b]) => {
-    let hrs = 0, lw = 0, pw = 0, bsum = 0, bcnt = 0;
+    let hrs = 0, lw = 0, pw = 0, gw = 0, bsum = 0, bcnt = 0;
     for (let k = a; k <= b; k++) {
-      hrs += dt[k]; lw += samples[k].loadW * dt[k]; pw += samples[k].pvW * dt[k];
+      hrs += dt[k]; lw += samples[k].loadW * dt[k]; pw += samples[k].pvW * dt[k]; gw += gridOf(samples[k]) * dt[k];
       const bp = samples[k].battPct;
       if (bp !== null) { bsum += bp; bcnt++; }
     }
@@ -216,7 +231,7 @@ export function analyzeDay(samples: Sample[], s: EnergySettings, date: string): 
       avgPvW: Math.round(avgPv),
       battStart: samples[a].battPct,
       battEnd: samples[b].battPct,
-      kwh: r2((avgLoad * hrs) / 1000),
+      kwh: r2(gw / 1000),
       reason: classifySpan(avgPv, samples[a].battPct, battAvg, s.batteryFloorPct),
     };
   });

@@ -100,6 +100,7 @@ export function createHandler(d: AppDeps) {
           const [live, device, faults, controls] = await Promise.all([u.inverter.live(), u.inverter.device(), u.inverter.faults().catch(() => null), u.inverter.controls().catch(() => null)]);
           return send(200, { device, faults, controls, readings: Object.entries(live.readings).map(([name, r]) => ({ name, ...r })) });
         }
+        case 'GET /api/devices': return send(200, { plants: await u.inverter.devices() });
         case 'GET /api/control': { // one at a time: each asks the inverter itself
           const c = (await u.inverter.controls()).find((x) => x.id === url.searchParams.get('id'));
           return c ? send(200, { value: await u.inverter.readControl(c) }) : send(404, { error: 'This inverter does not have that setting.' });
@@ -111,6 +112,8 @@ export function createHandler(d: AppDeps) {
         case 'POST /api/logout': await d.accounts.signOut(token); return send(200, { ok: true });
         case 'DELETE /api/account': await d.accounts.deleteAccount(u); await d.accounts.signOut(token); return send(200, { ok: true });
         case 'PUT /api/control': { const b = await readJson(req); return send(200, await d.accounts.setControl(u, b.id, b.value)); }
+        case 'PUT /api/device': await d.accounts.pickDevice(u, (await readJson(req)).key); return send(200, { ok: true });
+        case 'POST /api/plug': { const b = await readJson(req); await d.accounts.addPlug(u, b.plug, b.name); return send(200, { ok: true }); }
         case 'PUT /api/settings': return send(200, await d.accounts.saveSettings(u, await readJson(req)));
         case 'POST /api/push/register': case 'POST /api/push/unregister': case 'POST /api/push/test': {
           if (!u.push.ready) return send(409, { error: 'Phone alerts are not set up on this server.' });

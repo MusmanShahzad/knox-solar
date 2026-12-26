@@ -42,10 +42,13 @@ export interface Action { when: string; title: string; body: string; tone: 'now'
 
 export const REASON: Record<GridSpan['reason'], string> = {
   battery_low: 'The battery was down to its reserve',
-  battery_full_on_grid: 'The battery was full and the sun was up. Set the inverter output priority to solar first (SBU)',
+  battery_full_on_grid: 'The battery was nearly full and the sun was up, but the inverter stayed on WAPDA. Check its output priority and battery return voltage',
   solar_shortfall: 'The house needed more than the sun was giving',
-  grid_priority: 'The battery still had charge. Check the inverter output priority',
+  grid_priority: 'The battery still had charge, but the inverter stayed on WAPDA. Check its output priority and battery return voltage',
 };
+
+/** On WAPDA with charge to spare, because the battery has not yet climbed back to the inverter's return voltage. */
+const waitingForVolts = (l: NonNullable<Plan['latest']>) => l.returnV !== null && l.battV !== null && l.battV < l.returnV && (l.battPct ?? 0) >= 40;
 
 /** When the current stretch on WAPDA began, following it back across midnight. */
 function wapdaSince(today: DayReport, yesterday: DayReport): GridSpan | null {
@@ -63,10 +66,12 @@ export interface VoiceInput {
   hours: SimHour[];
   /** Constant cut (W) from now that avoids the next WAPDA stretch; null when cutting alone cannot. */
   trimW: number | null;
+  unreadable?: boolean;
 }
 
 export function buildHero(i: VoiceInput): Hero {
   const l = i.latest;
+  if (!l && i.unreadable) return { state: 'waiting', title: 'This inverter model is new to the app', body: 'It is online, but the app cannot read its power numbers yet. The Inverter tab shows everything it sends.' };
   if (!l) return { state: 'waiting', title: 'Waiting for the inverter', body: 'The first reading can take about five minutes.' };
   if (l.ageMin > 45) {
     const day = l.ts.slice(0, 10) === dateStr(i.now) ? '' : ' yesterday';
@@ -80,10 +85,14 @@ export function buildHero(i: VoiceInput): Hero {
     const title = span ? `On WAPDA since ${clock(span.start)}` : 'On WAPDA';
     const back = i.hours.findIndex((h) => h.gridW < 50 && h.pvW > h.loadW);
     let body: string;
-    switch (span?.reason) {
-      case 'battery_full_on_grid': body = 'The battery is full and the sun is up. Set the inverter output priority to solar first (SBU).'; break;
-      case 'grid_priority': body = `The battery still has ${batt ?? 'some'}${batt === null ? '' : '%'}. Check the inverter output priority.`; break;
-      case 'solar_shortfall': body = `The sun is giving ${watts(l.pvW)} and the house needs ${watts(l.loadW)}.`; break;
+    switch (waitingForVolts(l) && span?.reason === 'battery_full_on_grid' ? 'grid_priority' : span?.reason) {
+      case 'battery_full_on_grid': body = 'The battery is full and the sun is up. Set the inverter to Battery first in the Inverter tab.'; break;
+      case 'grid_priority':
+        body = waitingForVolts(l)
+          ? `The battery has ${batt ?? 'some'}${batt === null ? '' : '%'} but is not being used. The inverter goes back to it at ${l.returnV!.toFixed(1)} V and it is at ${l.battV!.toFixed(1)} V.`
+          : `The battery still has ${batt ?? 'some'}${batt === null ? '' : '%'}. Check the inverter output priority.`;
+        break;
+      case 'solar_shortfall': body = `The sun is giving ${watts(l.pvW)} and the house needs ${watts(l.loadW)}${l.gridW < l.loadW - 50 ? `, so WAPDA adds ${watts(l.gridW)}` : ''}.`; break;
       default: body = `The battery is down to ${batt ?? '–'}%.${back > 0 ? ` The sun should take over around ${moment(i.hours[back].time, i.now)}.` : ''}`;
     }
     return { state: 'wapda', title, body };
@@ -120,6 +129,10 @@ export function buildActions(i: ActionInput): Action[] {
     out.push({ when: 'Now', tone: 'now', title: 'Switch something heavy off', body: `The house is drawing ${watts(l.loadW)}${l.loadPct !== null ? `, ${Math.round(l.loadPct)}% of what the inverter can carry` : ''}.` });
   } else if (fresh && l.onBattery && i.usualW !== null && l.loadW > i.usualW + 600 && l.loadW > 1.5 * i.usualW) {
     out.push({ when: 'Now', tone: 'now', title: 'Something heavy is on', body: `The house is using ${watts(l.loadW)}. At this hour it is usually about ${watts(round50(i.usualW))}.` });
+  }
+
+  if (fresh && !l.onBattery && waitingForVolts(l)) {
+    out.push({ when: 'Now', tone: 'info', title: `The battery waits for ${l.returnV!.toFixed(1)} V`, body: `After a spell on WAPDA this inverter returns to the battery only at that voltage, and it is at ${l.battV!.toFixed(1)} V. On a cloudy day it may not get there. The setting is "Back To Discharge Voltage" in the Knox app; ask your installer what is safe for your battery.` });
   }
 
   const timed: Array<Action & { at: Naive }> = [];

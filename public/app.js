@@ -25,7 +25,25 @@ let session = store.get('session') || '';
 for (const old of ['dashboardKey', 'serverUrl', 'lastPlan', 'plan2']) store.set(old, null); // from earlier versions
 let plan = null, health = {}, alerts = [], push = { server: null, phone: null, error: '' };
 let tab = 'now', dayIndex = null, trouble = null, loading = false, started = false, chat = [], filled = false;
-let inv = null, invError = '', otherDay = null;
+let inv = null, invError = '', otherDay = null, devices = null, devError = '', alertsLoaded = false;
+
+// Grey shapes where the content will be, while the inverter is being asked.
+const sk = (w, h = 16) => `<span class="skel" aria-hidden="true" style="width:${w};height:${h}px"></span>`;
+const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
+const FILLED = ['use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices'];
+function skeletonDay() {
+  $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
+  $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
+  $('day-chart').hidden = $('day-readout').hidden = true;
+  $('day-wapda').innerHTML = skRows(2); $('day-loads').innerHTML = skRows(2);
+}
+function skeletons() {
+  $('use-block').hidden = $('sun-block').hidden = false;
+  $('use-title').innerHTML = sk('62%', 26); $('use').innerHTML = sk('100%', 264); $('use-words').innerHTML = sk('72%'); $('use-details').innerHTML = '';
+  $('todo').innerHTML = skRows(2); $('sun').innerHTML = sk('100%', 38) + sk('100%', 38) + sk('100%', 38);
+  $('week').innerHTML = [70, 110, 85, 140, 60, 120, 95].map((h) => sk('auto', h)).join('');
+  skeletonDay();
+}
 
 // Talking to the server
 class SignedOut extends Error {}
@@ -58,7 +76,7 @@ function header() {
   else if (tab === 'inverter') h = inverterHeadline();
   else if (tab === 'ask') h = { title: 'Ask about your solar', body: 'Claude answers from your own readings and forecast.' };
   else if (plan) h = plan.hero;
-  else h = { title: 'Reading your inverter', body: '' };
+  else h = { title: 'Reading your inverter', body: 'This takes a few seconds.' };
 
   if (trouble) {
     state = 'stale';
@@ -72,6 +90,7 @@ function header() {
   }
   document.body.dataset.state = state;
   document.body.dataset.tab = tab;
+  document.body.toggleAttribute('data-loading', tab === 'inverter' ? !inv && !invError : tab === 'now' || tab === 'days' ? !plan && !trouble : false);
   for (const [id, text] of [['title', nb(h.title)], ['lede', nb(h.body)]]) if ($(id).textContent !== text) $(id).textContent = text;
   $('hero-action').hidden = !action;
   if (action) { $('hero-action').textContent = action[0]; $('hero-action').onclick = action[1]; }
@@ -102,8 +121,17 @@ function renderNow() {
   if (l?.flow) {
     $('use-title').textContent = nb(`The house is using ${watts(l.loadW)}`);
     const words = flowWords(l.flow, true);
-    flowPicture($('use'), l.flow, { battPct: l.battPct, format: watts, live: true, label: words });
+    flowPicture($('use'), l.flow, { battPct: l.battPct, format: watts, live: true, label: words, idle: l.gridUp === false ? 'off' : 'not used' });
     $('use-words').textContent = words;
+    const volts = (v, d = 1) => (v == null ? '' : `, ${v.toFixed(d)} V`);
+    const batt = l.chargeW >= 15 ? `, filling at ${watts(l.chargeW)}` : l.dischargeW >= 15 ? `, giving ${watts(l.dischargeW)}` : l.chargeW == null ? '' : ', resting';
+    $('use-details').innerHTML = [
+      ['Sun', watts(l.pvW)],
+      ['House', `${watts(l.loadW)}${l.loadPct == null ? '' : `, ${Math.round(l.loadPct)}% of the inverter`}`],
+      ['Battery', l.battPct == null ? 'No reading' : `${Math.round(l.battPct)}%${volts(l.battV)}${batt}`],
+      ['WAPDA', l.gridUp === false ? 'Off (load-shedding)' : l.gridW >= 15 ? `${watts(l.gridW)}${volts(l.gridV, 0)}` : l.gridUp ? `Available, not in use${volts(l.gridV, 0)}` : 'Not in use'],
+      ['Reading taken', `${hm(l.ts.slice(11, 16))}${l.ts.slice(0, 10) === plan.generatedAt.slice(0, 10) ? '' : `, ${dayName(l.ts)}`}`],
+    ].map(([k, v]) => row(k, nb(v))).join('');
   }
 
   $('todo').innerHTML = plan.actions.length ? plan.actions.map((a) => {
@@ -163,7 +191,7 @@ function renderDays() {
 $('day-pick').addEventListener('change', async (e) => {
   const date = e.target.value;
   if (!date || !plan) return;
-  $('day-title').textContent = 'Opening that day';
+  skeletonDay();
   try { otherDay = await api(`/api/day?date=${encodeURIComponent(date)}`, { timeout: 60000 }); delete $('day-chart').dataset.picked; renderDays(); } catch (err) {
     if (err instanceof SignedOut) signedOut(err.message); else { otherDay = null; renderDays(); $('day-facts').textContent = err.message; }
   }
@@ -178,6 +206,8 @@ const MODES = {
 const CHARGE = { solaronly: 'Only the sun charges the battery', solar: 'The sun charges the battery first, then WAPDA', solarwapda: 'The sun and WAPDA charge the battery together', wapda: 'WAPDA charges the battery first' };
 const power = () => inv?.controls?.find((c) => c.kind === 'power' && c.options.some((o) => MODES[o.mode]));
 const chosen = (c) => c?.options.find((o) => o.value === c.value);
+// One-button actions such as "restore defaults" are not settings to look at.
+const viewOnly = (c) => !c.kind && c.options.length !== 1;
 const optionName = (c, o) => (c.kind === 'power' && MODES[o.mode]?.name) || (c.kind === 'charge' && CHARGE[o.mode]) || o.label;
 function inverterHeadline() {
   const c = power(), m = MODES[chosen(c)?.mode];
@@ -189,9 +219,17 @@ function inverterHeadline() {
 const row = (k, v) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`;
 function renderInverter() {
   header();
-  if (!inv) { for (const id of ['power', 'more', 'faults', 'device', 'readings', 'locked']) $(id).innerHTML = ''; $('ctl-msg').textContent = ''; }
-  $('power-block').hidden = !inv; $('more-block').hidden = $('readings-block').hidden = $('locked-block').hidden = !inv;
-  if (!inv) return;
+  renderDevices();
+  if (!inv) {
+    const busy = !invError;
+    for (const id of ['readings', 'locked']) $(id).innerHTML = '';
+    $('power').innerHTML = busy ? sk('100%', 92) + sk('100%', 92) + sk('100%', 92) : ''; $('more').innerHTML = busy ? sk('40%') + sk('100%', 48) : '';
+    $('faults').innerHTML = busy ? skRows(1) : ''; $('device').innerHTML = busy ? sk('100%', 30) + sk('100%', 30) + sk('100%', 30) : '';
+    $('ctl-msg').textContent = '';
+    $('power-block').hidden = $('more-block').hidden = !busy; $('readings-block').hidden = $('locked-block').hidden = true;
+    return;
+  }
+  $('power-block').hidden = $('readings-block').hidden = $('locked-block').hidden = false;
   const c = power();
   const rank = ['battery', 'solar', 'wapda'], at = (o) => (rank.includes(o.mode) ? rank.indexOf(o.mode) : 9);
   $('power').innerHTML = c ? [...c.options].sort((a, b) => at(a) - at(b)).map((o) => {
@@ -204,9 +242,9 @@ function renderInverter() {
   $('faults').innerHTML = inv.faults === null ? '<li class="none" style="display:block">Knox did not answer.</li>' : inv.faults.length ? inv.faults.map((f) => `<li class="${f.open ? 'critical' : ''}"><time><b>${esc(plan && f.at ? dayName(f.at) : f.at.slice(0, 10))}</b>${f.at.length > 15 ? hm(f.at.slice(11, 16)) : ''}</time><div><h3>${esc(f.text)}</h3><p>${f.open ? 'Still active.' : 'Over.'}</p></div></li>`).join('') : '<li class="none" style="display:block">The inverter has not reported any.</li>';
   $('device').innerHTML = [['Status', inv.device.online === null ? 'Unknown' : inv.device.online ? 'Online' : 'Offline'], ['Serial number', inv.device.serial], ['Wi-Fi plug', inv.device.plug], ['Plug firmware', inv.device.firmware]].filter(([, v]) => v).map(([k, v]) => row(k, v)).join('');
   $('readings').innerHTML = inv.readings.map((x) => row(x.name, `${x.value}${x.unit ? ` ${x.unit}` : ''}`)).join('');
-  const locked = (inv.controls ?? []).filter((x) => !x.kind);
+  const locked = (inv.controls ?? []).filter(viewOnly);
   $('locked-block').hidden = !locked.length;
-  $('locked').innerHTML = locked.map((x) => row(x.name, x.value === undefined ? '…' : x.value === null ? 'No answer' : `${chosen(x)?.label ?? x.value}${x.unit ? ` ${x.unit}` : ''}`)).join('');
+  $('locked').innerHTML = locked.map((x) => (x.value === undefined ? `<div><dt>${esc(x.name)}</dt><dd>${sk('56px', 14)}</dd></div>` : row(x.name, x.value === null ? 'No answer' : `${chosen(x)?.label ?? x.value}${x.unit ? ` ${x.unit}` : ''}`))).join('');
 }
 // The inverter answers one question at a time, so values fill in as they arrive.
 async function readValues(list, mine) {
@@ -229,7 +267,50 @@ async function loadInverter() {
   const mine = inv, c = power();
   await readValues([...(c ? [c] : []), ...(inv.controls ?? []).filter((x) => x.kind && x !== c)], mine);
 }
-$('locked-block').addEventListener('toggle', () => { if ($('locked-block').open && inv) readValues((inv.controls ?? []).filter((c) => !c.kind), inv); });
+$('locked-block').addEventListener('toggle', () => { if ($('locked-block').open && inv) readValues((inv.controls ?? []).filter(viewOnly), inv); });
+
+// Every plug and inverter on the Knox account
+function renderDevices() {
+  const el = $('devices');
+  $('add-plug').hidden = session === 'demo';
+  if (!devices) { el.innerHTML = devError ? `<p class="none">${esc(devError)}</p>` : sk('100%', 86); return; }
+  const many = devices.length > 1;
+  el.innerHTML = devices.map((p) => `${many ? `<h3>${esc(p.name || 'Plant')}</h3>` : ''}<ul class="devices">${p.plugs.length ? p.plugs.map((g) => `<li class="${g.inverters.some((d) => d.current) ? 'here' : ''}">
+    <div><b>${esc(g.name && g.name !== g.plug ? g.name : 'Wi-Fi plug')}</b><span>${esc(g.plug)}${g.online === null ? '' : g.online ? ', online' : ', offline'}</span></div>
+    ${g.inverters.length ? g.inverters.map((d) => `<div class="inv"><span>Inverter ${esc(d.serial)}</span>${d.current ? '<em>Showing now</em>' : `<button class="text inline" data-key="${esc(d.key)}">Show this one</button>`}</div>`).join('') : '<div class="inv"><span>No inverter seen behind this plug yet. A new plug can take 15 minutes.</span></div>'}</li>`).join('') : '<li><span>No Wi-Fi plug on this plant yet.</span></li>'}</ul>`).join('') || '<p class="none">Knox lists no plant on this account.</p>';
+}
+async function loadDevices(force = false) {
+  if (devices && !force) return;
+  try { devices = (await api('/api/devices', { timeout: 60000 })).plants; devError = ''; } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); devError = e.message; }
+  renderDevices();
+}
+$('devices').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-key]');
+  if (!b) return;
+  b.disabled = true;
+  try { await api('/api/device', { method: 'PUT', body: { key: b.dataset.key }, timeout: 60000 }); } catch (err) {
+    if (err instanceof SignedOut) return signedOut(err.message);
+    devError = err.message; devices = null; return renderDevices();
+  }
+  // Everything on screen belongs to the other inverter: start again.
+  plan = null; inv = null; devices = null; otherDay = null; dayIndex = null; filled = false; store.set('plan', null);
+  renderInverter(); feedWidget();
+  await Promise.all([load(true), loadInverter(), loadDevices()]);
+});
+$('plug-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target.elements, msg = $('plug-msg');
+  msg.className = 'formerror'; msg.textContent = 'Asking Knox…'; $('plug-go').disabled = true;
+  try {
+    await api('/api/plug', { method: 'POST', body: { plug: f.plug.value, name: f.name.value }, timeout: 60000 });
+    ev.target.reset(); msg.className = 'formerror good'; msg.textContent = 'Added. A new plug can take 15 minutes to show its inverter.';
+    await loadDevices(true);
+  } catch (e) {
+    if (e instanceof SignedOut) return signedOut(e.message);
+    msg.textContent = e instanceof Unreachable ? 'No answer. The plug may still have been added: look at the list in a minute.' : e.message;
+  }
+  $('plug-go').disabled = false;
+});
 function confirmFirst(title, body, yes) {
   $('confirm-title').textContent = title; $('confirm-body').textContent = body; $('confirm-yes').textContent = yes;
   $('confirm').returnValue = '';
@@ -268,6 +349,7 @@ function alertsHeadline() {
   return today ? { title: `${today} alert${today > 1 ? 's' : ''} today`, body: '' } : { title: 'No alerts today', body: 'You will hear when WAPDA takes over, the battery runs low or the inverter is overloaded.' };
 }
 function renderAlerts() {
+  if (!alertsLoaded) { $('alerts').innerHTML = `<section>${sk('40%', 26)}<ol class="timetable">${skRows(3)}</ol></section>`; return; }
   const list = alerts.filter((a) => a.key !== 'test');
   const groups = new Map();
   for (const a of list) { const d = a.at.slice(0, 10); groups.set(d, [...(groups.get(d) ?? []), a]); }
@@ -319,7 +401,7 @@ async function loadPush() {
 }
 function markSeen() { store.set('lastAlertId', String(alerts.reduce((m, a) => Math.max(m, a.id), Number(store.get('lastAlertId')) || 0))); $('alert-dot').hidden = true; }
 async function loadAlerts() {
-  try { ({ alerts } = await api('/api/alerts')); } catch { return; }
+  try { ({ alerts } = await api('/api/alerts')); } catch { return; } finally { alertsLoaded = true; }
   renderAlerts();
   if (tab === 'alerts') { markSeen(); header(); } else $('alert-dot').hidden = !alerts.some((a) => a.id > (Number(store.get('lastAlertId')) || 0) && a.key !== 'test');
 }
@@ -347,10 +429,10 @@ async function ask(text) {
 // Sections
 function render() {
   header();
-  if (!plan) return;
+  if (tab === 'alerts') renderAlerts();
+  if (!plan) { if (trouble) { for (const id of FILLED) if (!['alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices'].includes(id)) $(id).textContent = ''; } else skeletons(); return; }
   if (tab === 'now') renderNow();
   if (tab === 'days') renderDays();
-  if (tab === 'alerts') renderAlerts();
 }
 function show(name) {
   tab = name;
@@ -360,7 +442,7 @@ function show(name) {
   if (name === 'alerts') { markSeen(); renderPush(); }
   scrollTo(0, 0);
   render();
-  if (name === 'inverter') { $('ctl-msg').textContent = ''; renderInverter(); loadInverter(); }
+  if (name === 'inverter') { $('ctl-msg').textContent = ''; renderInverter(); loadInverter(); loadDevices(); }
 }
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
 
@@ -385,7 +467,7 @@ async function load(force = false) {
   } finally { loading = false; $('refresh').removeAttribute('aria-busy'); }
   render();
 }
-const refresh = (force) => { if (force && inv) inv.at = 0; return Promise.all([load(force), loadAlerts(), ...(force && tab === 'inverter' ? [loadInverter()] : [])]); };
+const refresh = (force) => { if (force && inv) inv.at = 0; return Promise.all([load(force), loadAlerts(), ...(force && tab === 'inverter' ? [loadInverter(), loadDevices(true)] : [])]); };
 $('refresh').addEventListener('click', () => refresh(true));
 
 // Settings
@@ -430,11 +512,12 @@ async function forgetPhone() {
 
 // Signing in
 function signedOut(message = '') {
-  session = ''; plan = null; alerts = []; chat = []; trouble = null; filled = false; dayIndex = null; inv = null; invError = ''; otherDay = null;
+  session = ''; plan = null; alerts = []; chat = []; trouble = null; filled = false; dayIndex = null; inv = null; invError = ''; otherDay = null; devices = null; devError = ''; alertsLoaded = false;
   Object.assign(push, { server: null, phone: null, error: '', checked: false });
   for (const k of ['session', 'plan', 'lastAlertId', 'tab']) store.set(k, null);
   $('msgs').textContent = ''; $('suggest').hidden = false;
-  for (const id of ['use', 'use-title', 'use-words', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked']) $(id).textContent = '';
+  for (const id of FILLED) $(id).textContent = '';
+  $('plug-form').reset(); $('plug-msg').textContent = '';
   if (isApp) cap.Plugins?.Widget?.disconnect?.()?.catch?.(() => {});
   if ($('settings').open) $('settings').close();
   const f = $('login-form').elements;

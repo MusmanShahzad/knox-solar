@@ -42,22 +42,61 @@ function numOrNull(v: unknown): number | null {
   return null;
 }
 
-/** Shared by live + history: field name → Sample. */
-function toSample(get: (name: string) => unknown): Sample | null {
-  const ts = parseNaive(String(get('Timestamp') ?? ''));
+/** Models name the same reading differently ("AC Output Active Power", "AC output active power"): compare without case or spacing. */
+export const plainName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+const MODE_FIELDS = ['model', 'operatingmode', 'operationmode', 'workingmode', 'workmode', 'workstate', 'workingstate', 'invertermode'];
+
+/**
+ * Shared by live + history: plain field name → Sample.
+ *
+ * Some models say which mode they are in ("Line Mode", "Battery Mode"). Others, like the 6.2 kW hybrid, mix sun, battery and
+ * WAPDA at the same moment and only report the powers; there WAPDA is whatever the sun and the battery do not explain.
+ */
+function toSample(get: (plain: string) => unknown): Sample | null {
+  const ts = parseNaive(String(get('timestamp') ?? ''));
   if (ts === null) return null;
-  const mode = String(get('Model') ?? '');
-  const volts = numOrNull(get('Battery Voltage')), amps = numOrNull(get('Battery Charging Current'));
-  return {
-    ts,
-    pvW: Math.max(0, numOrNull(get('PV1 Charging Power')) ?? 0),
-    loadW: Math.max(0, numOrNull(get('AC Output Active Power')) ?? 0),
-    battPct: numOrNull(get('Battery Capacity')),
-    loadPct: numOrNull(get('Output Load Percent')),
-    gridV: numOrNull(get('Grid Voltage')),
-    onBattery: mode.toLowerCase().includes('battery'),
-    ...(volts !== null && amps !== null ? { chargeW: Math.round(volts * amps) } : {}),
+  const num = (...names: string[]) => { for (const n of names) { const v = numOrNull(get(n)); if (v !== null) return v; } return null; };
+  let pv: number | null = null;
+  for (const k of [1, 2, 3]) {
+    const v = num(`pv${k}inputpower`, `pv${k}chargingpower`, `pv${k}chargerpower`, `pv${k}power`);
+    if (v !== null) pv = (pv ?? 0) + Math.max(0, v);
+  }
+  pv ??= num('pvinputpower', 'pvpower', 'totalpvpower', 'pvtotalpower', 'pvchargingpower', 'pvchargepower', 'solarpower');
+  const load = num('acoutputactivepower', 'outputactivepower', 'totaloutputactivepower', 'loadactivepower', 'loadpower', 'outputpower');
+  if (load === null && pv === null) return null; // a model this app cannot read
+  const pvW = Math.max(0, pv ?? 0), loadW = Math.max(0, load ?? 0);
+
+  let mode: 'grid' | 'own' | null = null;
+  for (const n of MODE_FIELDS) {
+    const v = String(get(n) ?? '').toLowerCase();
+    if (!v || (n === 'model' && !v.includes('mode'))) continue; // "Model" is a product name on some inverters
+    mode = /hybrid/.test(v) ? null : /off.?grid|batt|invert|solar|pv/.test(v) ? 'own' : /line|mains|grid|utility|bypass/.test(v) ? 'grid' : null;
+    break;
+  }
+  const volts = num('batteryvoltage'), chargeA = num('batterychargingcurrent', 'batterychargecurrent'), dischargeA = num('batterydischargingcurrent', 'batterydischargecurrent');
+  const chargeW = volts !== null && chargeA !== null ? Math.round(volts * Math.max(0, chargeA)) : null;
+  const dischargeW = volts !== null && dischargeA !== null ? Math.round(volts * Math.max(0, dischargeA)) : null;
+  const gridV = num('gridvoltage', 'mainsvoltage', 'utilityvoltage', 'acinputvoltage');
+  const returnV = num('backtodischargevoltage', 'batteryredischargevoltage');
+  const s: Sample = {
+    ts, pvW, loadW,
+    battPct: num('batterycapacity', 'batterysoc', 'batterypercentage', 'batterylevel'),
+    loadPct: num('outputloadpercent', 'loadpercent', 'loadpercentage'),
+    gridV,
+    onBattery: mode !== 'grid',
+    ...(chargeW !== null ? { chargeW } : {}), ...(dischargeW !== null ? { dischargeW } : {}),
+    ...(volts !== null ? { battV: volts } : {}), ...(returnV !== null && returnV > 0 ? { returnV } : {}),
   };
+  if (mode === null) {
+    let gridW = 0;
+    // Whole amps and conversion losses make small gaps meaningless.
+    if ((gridV === null || gridV >= 100) && chargeW !== null && dischargeW !== null) {
+      const need = loadW + chargeW, gap = need - pvW - dischargeW;
+      if (gap > Math.max(60, 0.12 * need)) gridW = Math.round(gap);
+    }
+    s.gridW = gridW; s.onBattery = gridW === 0;
+  }
+  return s;
 }
 
 /** `queryDeviceDataOneDay`: { title:[{title,unit}], row:[{field:[...]}] } → sorted, de-duplicated samples. */
@@ -66,8 +105,8 @@ export function parseHistory(raw: any): Sample[] {
   const rows: any[] = raw?.row;
   if (!Array.isArray(titles) || !Array.isArray(rows)) return [];
   const idx = new Map<string, number>();
-  titles.forEach((t, i) => { const n = typeof t === 'string' ? t : t?.title; if (typeof n === 'string' && !idx.has(n)) idx.set(n, i); });
-  if (!idx.has('Timestamp')) return [];
+  titles.forEach((t, i) => { const n = typeof t === 'string' ? t : t?.title; if (typeof n === 'string' && !idx.has(plainName(n))) idx.set(plainName(n), i); });
+  if (!idx.has('timestamp')) return [];
   const out: Sample[] = [];
   for (const r of rows) {
     const f = r?.field;
@@ -95,7 +134,9 @@ export function parseLive(raw: any): Live {
       }
     });
   }
-  const sample = toSample((n) => readings[n]?.value);
+  const plain = new Map<string, string>();
+  for (const [name, r] of Object.entries(readings)) if (!plain.has(plainName(name))) plain.set(plainName(name), r.value);
+  const sample = toSample((n) => plain.get(n));
   return { sample, readings, ts: sample?.ts ?? null };
 }
 
@@ -119,6 +160,14 @@ export class NoInverter extends ApiError {}
 
 export interface Fault { text: string; at: string; until: string | null; open: boolean }
 export interface DeviceInfo { plug: string; serial: string; online: boolean | null; firmware: string }
+/** Everything on the account: plants, their Wi-Fi plugs, and the inverters behind each plug. */
+export interface PlantDevices {
+  id: string; name: string;
+  plugs: Array<{ plug: string; name: string; online: boolean | null; inverters: Array<{ key: string; serial: string; current: boolean }> }>;
+}
+interface Tree { plant: any; plugs: Array<{ c: any; devs: any[] }> }
+const keyOf = (pn: string, d: any) => [pn, d?.devcode, d?.devaddr, d?.sn].map((v) => (v === undefined || v === null ? '' : String(v))).join(',');
+const onlineOf = (v: unknown) => { const n = numOrNull(v); return n === null ? null : n === 0; };
 
 export function parseFaults(raw: any): Fault[] {
   return (Array.isArray(raw?.warning) ? raw.warning : []).filter((w: any) => w?.desc).map((w: any) => ({
@@ -133,7 +182,10 @@ export class InverterClient {
   private cache = new Map<string, { at: number; v: any }>();
   private chainInFlight: Promise<Chain> | null = null;
 
-  constructor(private readonly t: Transport, private readonly nowS: () => number = () => Date.now() / 1000, private readonly nowN: () => Naive = nowNaive) {}
+  constructor(private readonly t: Transport, private readonly nowS: () => number = () => Date.now() / 1000, private readonly nowN: () => Naive = nowNaive, private readonly pick: () => string = () => '') {}
+
+  /** Start again from the account: after another inverter is chosen or a plug is added. */
+  forget(): void { this.chainCache = null; this.cache.clear(); }
 
   private async cached<T>(key: string, ttl: number, fn: () => Promise<T>): Promise<T> {
     const hit = this.cache.get(key);
@@ -150,8 +202,57 @@ export class InverterClient {
     return this.chainInFlight;
   }
 
+  /** Every plant, plug and inverter on the account. Slower than the usual path, so only on request. */
+  private tree(): Promise<Tree[]> {
+    return this.cached('tree', 600, async () => {
+      const plants = (await this.t.call('queryPlants', { page: 0, pagesize: 20 }))?.plant;
+      const out: Tree[] = [];
+      let budget = 12; // plugs looked at; accounts with more are installers' accounts
+      for (const plant of Array.isArray(plants) ? plants.slice(0, 6) : []) {
+        const t: Tree = { plant, plugs: [] };
+        out.push(t);
+        let cs: any[] = [];
+        try { cs = (await this.t.call('queryCollectors', { plantid: String(plant.pid), page: 0, pagesize: 50 }))?.collector ?? []; } catch (e) { if (e instanceof LoginRefused) throw e; }
+        for (const c of Array.isArray(cs) ? cs : []) {
+          if (budget-- <= 0) break;
+          let devs: any[] = [];
+          try { devs = (await this.t.call('queryCollectorDevices', { pn: String(c.pn) }))?.dev ?? []; } catch (e) { if (e instanceof LoginRefused) throw e; }
+          t.plugs.push({ c, devs: Array.isArray(devs) ? devs : [] });
+        }
+      }
+      return out;
+    });
+  }
+
+  async devices(): Promise<PlantDevices[]> {
+    const [tree, now] = await Promise.all([this.tree(), this.chain().catch(() => null)]);
+    const current = now ? keyOf(now.pn, now.dev) : '';
+    return tree.map((t) => ({
+      id: String(t.plant.pid), name: String(t.plant.name ?? ''),
+      plugs: t.plugs.map(({ c, devs }) => ({
+        plug: String(c.pn), name: String(c.alias ?? c.name ?? ''), online: onlineOf(c.status),
+        inverters: devs.map((d) => ({ key: keyOf(String(c.pn), d), serial: String(d.sn ?? ''), current: keyOf(String(c.pn), d) === current })),
+      })),
+    }));
+  }
+
+  /** Puts another Wi-Fi plug on the account's plant. Sent once. */
+  async addPlug(plantId: string, pn: string, alias: string): Promise<void> {
+    await this.t.call('addCollectorToPlant', { plantid: plantId, pn, alias }, true);
+    this.forget();
+  }
+
   private async resolveChain(): Promise<Chain> {
     try {
+      const want = this.pick();
+      if (want) {
+        for (const t of await this.tree()) for (const { c, devs } of t.plugs) for (const dev of devs) {
+          if (keyOf(String(c.pn), dev) !== want) continue;
+          const v: Chain = { collector: c, pid: String(t.plant.pid), pn: String(c.pn), dev, plant: plantFrom(t.plant) };
+          this.chainCache = { at: this.nowS(), v };
+          return v;
+        }
+      }
       const plants = (await this.t.call('queryPlants', { page: 0, pagesize: 20 }))?.plant;
       if (!Array.isArray(plants) || plants.length === 0) throw new NoInverter('No solar plant found on this account');
       const pid = String(plants[0].pid);

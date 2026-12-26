@@ -39,7 +39,7 @@
 <main class="wrap">
   <section class="tab" id="tab-now">
     <div class="col">
-      <section id="use-block"><h2 id="use-title"></h2><div class="flow" id="use"></div><p class="none" id="use-words"></p><button class="text" id="go-switch">Change power source</button></section>
+      <section id="use-block"><h2 id="use-title"></h2><div class="flow" id="use"></div><p class="none" id="use-words"></p><dl class="table" id="use-details"></dl><button class="text" id="go-switch">Change power source</button></section>
       <section id="todo-block"><h2>What to do</h2><ol class="timetable" id="todo"></ol></section>
     </div>
     <section class="col" id="sun-block"><h2>Sun ahead</h2><div id="sun"></div></section>
@@ -68,6 +68,17 @@
       <p class="formerror" id="ctl-msg" role="status"></p>
     </div>
     <div class="col">
+      <section id="devices-block"><h2>Your devices</h2><div id="devices"></div>
+        <details id="add-plug"><summary>Add a Wi-Fi plug</summary>
+          <form id="plug-form" novalidate>
+            <p class="none">For a second inverter, or a plug you replaced. It joins your Knox account, so it shows in the Knox app too.</p>
+            <label>Number on the Wi-Fi plug<input name="plug" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="30"><small>Printed under the QR code on the plug</small></label>
+            <label>Name<input name="name" type="text" autocomplete="off" maxlength="40" placeholder="Roof inverter"><small>Optional</small></label>
+            <p class="formerror" id="plug-msg" role="status"></p>
+            <div class="buttons"><button type="submit" class="solid" id="plug-go">Add plug</button></div>
+          </form>
+        </details>
+      </section>
       <section><h2>Faults</h2><ol class="timetable" id="faults"></ol></section>
       <section><h2>Details</h2><dl class="table" id="device"></dl>
         <details id="readings-block"><summary>All readings</summary><dl class="table" id="readings"></dl></details>

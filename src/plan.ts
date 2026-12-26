@@ -1,7 +1,7 @@
 /** Stitches inverter data + weather + settings into the single "plan" the dashboard shows. */
 import {
   Assessment, DayOutlook, DayReport, EnergySettings, HourForecast, Insight, Sample, SimHour, SolarWindow,
-  analyzeDay, assess, calibrate, dailyOutlook, durationsH, freeSolarWindows, hourlyLoadProfile, missingForPlanning,
+  analyzeDay, assess, calibrate, dailyOutlook, durationsH, freeSolarWindows, gridOf, hourlyLoadProfile, missingForPlanning,
   recommendations, simulate, trimToAvoidGrid,
 } from './planner.js';
 import { Naive, dateStr, fmtFull, hourOf, nowNaive, startOfDay } from './naive.js';
@@ -58,7 +58,12 @@ export interface Plan {
     onBattery: boolean; overLimit: boolean;
     /** Watts along each path right now. */
     flow: Flow;
+    /** Watts from WAPDA, and whether WAPDA is there at all (null: the inverter does not say). */
+    gridW: number; gridUp: boolean | null; gridV: number | null;
+    battV: number | null; chargeW: number | null; dischargeW: number | null; returnV: number | null;
   };
+  /** The inverter is online but sends nothing this app can read as power. */
+  unreadable: boolean;
   assessment: Assessment;
   calibration: number;
   today: DayReport;
@@ -88,6 +93,7 @@ export interface PlanInputs {
   location: Plan['location'];
   weatherError: string | null;
   plantName?: string;
+  unreadable?: boolean;
 }
 
 /** Everything the app shows about one day of samples. */
@@ -98,7 +104,7 @@ export function dayDetail(d: Sample[], s: EnergySettings, date: string): DayDeta
     selfSufficiencyPct: r.selfSufficiencyPct, gridMinutes: r.gridMinutes,
     gridRs: s.tariffPerKwh > 0 ? Math.round(r.gridKwhEst * s.tariffPerKwh) : null,
     hours: r.hourly.map((h) => ({ hour: h.hour, pvW: h.avgPvW, loadW: h.avgLoadW, battPct: h.battPct, wapdaMin: h.gridMinutes, samples: h.samples })),
-    wapda: r.gridSpans.filter((g) => g.minutes >= 10).map((g) => ({ start: g.start, end: g.end, minutes: g.minutes, kwh: g.kwh, why: REASON[g.reason] })),
+    wapda: r.gridSpans.filter((g) => g.minutes >= 10 && g.kwh >= 0.05).map((g) => ({ start: g.start, end: g.end, minutes: g.minutes, kwh: g.kwh, why: REASON[g.reason] })),
     loads: detectLoads(d).slice(0, 5),
     flow: sumFlow(d, durationsH(d)),
   };
@@ -180,8 +186,10 @@ export function composePlan(i: PlanInputs): Plan {
   const liveOut: Plan['latest'] = latest && ageMin !== null ? {
       ts: fmtFull(latest.ts), ageMin, pvW: Math.round(latest.pvW), loadW: Math.round(latest.loadW),
       battPct: latest.battPct, loadPct: latest.loadPct, onBattery: latest.onBattery, overLimit, flow: flowOf(latest),
+      gridW: Math.round(gridOf(latest)), gridUp: latest.gridV === null ? null : latest.gridV >= 100, gridV: latest.gridV,
+      battV: latest.battV ?? null, chargeW: latest.chargeW ?? null, dischargeW: latest.dischargeW ?? null, returnV: latest.returnV ?? null,
     } : null;
-  const voice = { now: i.now, latest: liveOut, today: todayRep, yesterday: yesterdayRep, hours: sim, trimW };
+  const voice = { now: i.now, latest: liveOut, today: todayRep, yesterday: yesterdayRep, hours: sim, trimW, unreadable: !liveOut && !!i.unreadable };
 
   return {
     generatedAt: fmtFull(i.now),
@@ -191,6 +199,7 @@ export function composePlan(i: PlanInputs): Plan {
     location: i.location,
     weatherError: i.weatherError,
     latest: liveOut,
+    unreadable: !liveOut && !!i.unreadable,
     assessment: assess(latest, sim, s, profile, i.now, trimW),
     calibration: Math.round(calib * 100) / 100,
     today: todayRep,
@@ -283,6 +292,7 @@ export class PlanService {
       older: olderR.map((r) => (r.status === 'fulfilled' ? (r.value as Sample[]) : [])),
       live: liveR.status === 'fulfilled' ? liveR.value.sample : null,
       forecast, location, weatherError, plantName: plant.name,
+      unreadable: liveR.status === 'fulfilled' && liveR.value.sample === null && Object.keys(liveR.value.readings).length > 0,
     });
     this.plan_ = { at: this.nowS(), v: plan };
     return plan;

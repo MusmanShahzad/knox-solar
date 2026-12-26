@@ -143,7 +143,7 @@ export class Accounts {
     if (login.refused) { this.live.delete(id); throw new HttpError(401, 'Knox no longer accepts this login. Sign in again.'); }
     const u = cached ?? this.build(id, this.connect(login), login.zone, this.o.weather ?? new OpenMeteo());
     const settings = sanitizeSettings(part<EnergySettings>(1) ?? DEFAULT_SETTINGS);
-    if (JSON.stringify(settings) !== JSON.stringify(u.settings)) { u.settings = settings; u.plans.invalidate(); }
+    if (JSON.stringify(settings) !== JSON.stringify(u.settings)) { if (settings.device !== u.settings.device) u.inverter.forget(); u.settings = settings; u.plans.invalidate(); }
     u.push.import(part(2) ?? []);
     u.alerts.import(part<AlertState>(3) ?? undefined);
     u.readAt = this.nowMs();
@@ -154,7 +154,7 @@ export class Accounts {
 
   private build(id: string, t: Transport, zone: string, weather: WeatherProvider, mock = false): User {
     const now = () => nowNaive(new Date(this.nowMs()), zone);
-    const inverter = new InverterClient(t, () => this.nowMs() / 1000, now);
+    const inverter = new InverterClient(t, () => this.nowMs() / 1000, now, () => u.settings.device);
     const push = new FcmPush({ setup: this.o.firebase, devices: [] });
     const u: User = { id, inverter, push, now, mock, settings: { ...DEFAULT_SETTINGS }, readAt: 0, alerts: new AlertCenter([push], (m) => console.warn(m)), plans: null as never };
     u.plans = new PlanService({ inverter, weather, getSettings: () => u.settings, now, nowS: () => this.nowMs() / 1000 });
@@ -172,10 +172,41 @@ export class Accounts {
   }
 
   async saveSettings(u: User, input: unknown): Promise<EnergySettings> {
-    const s = sanitizeSettings(input as Record<string, unknown>);
+    const s = sanitizeSettings({ ...(input as Record<string, unknown>), device: u.settings.device }); // the inverter is chosen in its own place
     await this.save(u.id, 'settings', s);
     u.settings = s; u.plans.invalidate();
     return s;
+  }
+
+  /** Follow another inverter on the same Knox account. */
+  async pickDevice(u: User, key: unknown): Promise<void> {
+    const all = (await u.inverter.devices()).flatMap((p) => p.plugs.flatMap((g) => g.inverters));
+    if (typeof key !== 'string' || !all.some((d) => d.key === key)) throw new HttpError(404, 'That inverter is not on this account.');
+    const s = { ...u.settings, device: key };
+    await this.save(u.id, 'settings', s);
+    u.settings = s; u.inverter.forget(); u.plans.invalidate();
+  }
+
+  /** Adds another Wi-Fi plug to the account's plant, as the Knox app does. */
+  async addPlug(u: User, plugRaw: unknown, nameRaw: unknown): Promise<void> {
+    const pn = (typeof plugRaw === 'string' ? plugRaw : '').toUpperCase().replace(/[\s-]/g, ''), name = (typeof nameRaw === 'string' ? nameRaw.trim() : '').slice(0, 40);
+    if (!/^[A-Z0-9]{10,24}$/.test(pn)) throw new HttpError(400, 'Enter the number printed on the Wi-Fi plug. It usually has 14 letters and numbers.');
+    if (name && !/^[\p{L}\p{N} ._-]+$/u.test(name)) throw new HttpError(400, 'Use only letters and numbers in the name.');
+    if ((await this.o.store.count(`plug:${u.id}`, 3600)) > 6) throw new HttpError(429, 'Too many tries. Wait an hour and try again.');
+    const plants = await u.inverter.devices();
+    if (!plants.length) throw new HttpError(409, 'This account has no plant yet. Set one up in the Knox app first.');
+    if (plants.some((p) => p.plugs.some((g) => g.plug === pn))) throw new HttpError(409, 'That plug is already on your account.');
+    try { await u.inverter.addPlug(plants[0].id, pn, name || pn); } catch (e) {
+      if (e instanceof LoginRefused) throw e;
+      const m = e instanceof ApiError ? e.message : '';
+      const say = ([
+        [/COLLECTOR_EXISTED|PN_REGISTER|PN_USED|IN_USE/, 'That plug already belongs to a Knox account. If it is yours, it may be on another login.'],
+        [/NO_PERMISSION/, 'Knox only lets the owner of the plant add a plug. Ask your installer.'],
+        [/INVALID_PN|NOT_FOUND_COLLECTOR|NOT_FOUND_PN|FORMAT/, 'Knox does not know that Wi-Fi plug number. Check it and try again.'],
+      ] as const).find(([re]) => re.test(m))?.[1];
+      throw new HttpError(say ? 422 : 502, say ?? 'Knox did not answer, so the plug may or may not have been added. Look at the list again in a minute.');
+    }
+    u.plans.invalidate();
   }
 
   /** Changes one inverter setting, checks that it took, and tells every phone on the account. */

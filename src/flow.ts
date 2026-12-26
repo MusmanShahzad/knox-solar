@@ -9,23 +9,29 @@ export interface Flow {
 export const FLOW_KEYS = ['sunToHouse', 'sunToBattery', 'batteryToHouse', 'wapdaToHouse', 'wapdaToBattery', 'unused'] as const;
 
 /**
- * The inverter reports its mode, sun, house and (on most models) battery current; the paths follow from those.
- * In line mode WAPDA feeds the house and the sun goes to the battery.
+ * The inverter reports sun, house and battery current, and either its mode or enough to work out what WAPDA supplies;
+ * the paths follow from those. On models with a line mode, WAPDA feeds the house there and the sun goes to the battery.
  */
 export function flowOf(s: Sample): Flow {
   const f: Flow = { sunToHouse: 0, sunToBattery: 0, batteryToHouse: 0, wapdaToHouse: 0, wapdaToBattery: 0, unused: 0 };
   const charge = s.chargeW ?? null;
-  if (!s.onBattery) {
+  if (s.gridW === undefined && !s.onBattery) {
     f.wapdaToHouse = s.loadW;
     f.sunToBattery = s.pvW;
     // More going into the battery than the sun makes: WAPDA is charging it. Small differences are losses and rounding.
     if (charge !== null && charge - s.pvW > 60) f.wapdaToBattery = charge - s.pvW;
     return f;
   }
-  f.sunToHouse = Math.min(s.pvW, s.loadW);
-  f.batteryToHouse = s.loadW - f.sunToHouse;
+  // What WAPDA supplies goes to the house first: these inverters charge the battery from the sun when they can.
+  const grid = s.gridW ?? 0;
+  f.wapdaToHouse = Math.min(grid, s.loadW);
+  f.sunToHouse = Math.min(s.pvW, s.loadW - f.wapdaToHouse);
+  f.batteryToHouse = s.loadW - f.wapdaToHouse - f.sunToHouse;
+  if (grid - f.wapdaToHouse >= 60) f.wapdaToBattery = grid - f.wapdaToHouse;
   const spare = s.pvW - f.sunToHouse;
-  if ((s.battPct ?? 0) >= 99) f.unused = spare; else f.sunToBattery = spare;
+  // With a measured battery current, what goes in is known; a full battery makes the panels hold back instead.
+  if (s.gridW !== undefined && charge !== null) f.sunToBattery = Math.max(0, Math.min(spare, charge - f.wapdaToBattery));
+  else if ((s.battPct ?? 0) >= 99) f.unused = spare; else f.sunToBattery = spare;
   return f;
 }
 

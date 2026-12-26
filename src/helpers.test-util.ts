@@ -5,7 +5,7 @@ export const n = (s: string): Naive => { const v = parseNaive(s); if (v === null
 
 export const settings = (o: Partial<EnergySettings> = {}): EnergySettings => ({
   panelKw: 5, batteryKwh: 5, inverterKw: 5, batteryFloorPct: 20, performanceRatio: 0.75, overloadPct: 80,
-  tariffPerKwh: 0,
+  tariffPerKwh: 0, device: '',
   latitude: null, longitude: null, city: '', ...o,
 });
 

@@ -1,0 +1,65 @@
+/** Readings exactly as a 6.2 kW Knox hybrid sends them: no mode field, and sun, battery and WAPDA can all run at once. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { flowOf } from './flow.js';
+import { InverterClient, parseHistory, parseLive } from './inverter.js';
+import { MockTransport } from './mock.js';
+import { composePlan, dayDetail } from './plan.js';
+import { n, settings } from './helpers.test-util.js';
+
+const TITLES = ['id', 'Timestamp', 'SN', 'Date Time', 'Machine type', 'Grid voltage', 'Grid frequency', 'PV1 Input voltage', 'PV1 Input Power', 'PV2 Input Power', 'Battery Voltage', 'Battery Capacity',
+  'Battery Discharging Current', 'Battery Charging Current', 'AC output voltage', 'Output load percent', 'AC output active power', 'Back To Discharge Voltage'];
+/** time, grid V, PV1 W, PV2 W, battery V, %, discharge A, charge A, house W */
+const row = (t: string, ...v: number[]) => ({ field: ['x', `2026-12-25 ${t}:00`, 'SN', 'x', 'Off Grid Tie', v[0], '49.9', '120', v[1], v[2], v[3], v[4], v[5], v[6], '230', '5', v[7], '52.0'].map(String) });
+const history = (...rows: ReturnType<typeof row>[]) => parseHistory({ title: TITLES.map((title) => ({ title })), row: rows });
+const paths = (r: ReturnType<typeof row>) => { const [s] = history(r); return { wapda: s.onBattery ? 0 : s.gridW, ...Object.fromEntries(Object.entries(flowOf(s)).filter(([, v]) => v)) }; };
+
+test('every situation of a hybrid that mixes its sources', () => {
+  assert.deepEqual(paths(row('00:02', 255.3, 0, 0, 49.0, 80, 2, 0, 80)), { wapda: 0, batteryToHouse: 80 }, 'night on battery');
+  assert.deepEqual(paths(row('04:05', 250.7, 0, 0, 48.7, 77, 0, 0, 274)), { wapda: 274, wapdaToHouse: 274 }, 'WAPDA alone');
+  assert.deepEqual(paths(row('10:48', 231.3, 1421, 0, 50.0, 90, 0, 0, 3573)), { wapda: 2152, sunToHouse: 1421, wapdaToHouse: 2152 }, 'sun and WAPDA together');
+  assert.deepEqual(paths(row('09:57', 236.6, 2331, 0, 51.3, 95, 0, 42, 71)), { wapda: 0, sunToHouse: 71, sunToBattery: 2155 }, 'sun runs the house and fills the battery');
+  assert.deepEqual(paths(row('12:27', 240.1, 2000, 1111, 51.7, 100, 0, 41, 795)), { wapda: 0, sunToHouse: 795, sunToBattery: 2120 }, 'two strings of panels are added up');
+  assert.deepEqual(paths(row('21:00', 0, 0, 0, 48.8, 78, 29, 0, 1219)), { wapda: 0, batteryToHouse: 1219 }, 'load-shedding');
+  assert.deepEqual(paths(row('02:00', 230, 0, 0, 50.0, 40, 0, 20, 300)), { wapda: 1300, wapdaToHouse: 300, wapdaToBattery: 1000 }, 'WAPDA charging the battery');
+  assert.deepEqual(paths(row('14:00', 242.9, 37, 0, 53.8, 100, 0, 0, 129)), { wapda: 92, sunToHouse: 37, wapdaToHouse: 92 }, 'full battery held back');
+  assert.deepEqual(paths(row('14:55', 235, 685, 0, 50.6, 95, 0, 10, 350)), { wapda: 171, sunToHouse: 179, sunToBattery: 506, wapdaToHouse: 171 }, 'WAPDA helps the house while the sun fills the battery');
+  assert.deepEqual(paths(row('08:54', 235.2, 750, 0, 50.2, 92, 0, 14, 79)), { wapda: 0, sunToHouse: 79, sunToBattery: 671 }, 'rounding and losses are not WAPDA');
+});
+
+test('the live reading of that model, and what the app says about it', () => {
+  const live = parseLive(TITLES.map((title, i) => ({ title, val: row('16:37', 236.4, 61, 0, 50.1, 91, 0, 0, 254).field[i], unit: '' })));
+  assert.deepEqual([live.sample?.pvW, live.sample?.loadW, live.sample?.battPct, live.sample?.gridW, live.sample?.onBattery, live.sample?.returnV], [61, 254, 91, 193, false, 52]);
+  const before = history(row('15:40', 236, 300, 0, 50.3, 92, 0, 2, 150), row('16:05', 236, 150, 0, 50.2, 91, 0, 0, 250), row('16:18', 236, 120, 0, 50.1, 91, 0, 0, 250), row('16:30', 236, 90, 0, 50.1, 91, 0, 0, 250));
+  const plan = composePlan({ settings: settings({ panelKw: 0, batteryKwh: 0 }), now: n('2026-12-25 16:39:00'), today: before, yesterday: [], dayBefore: [], live: live.sample, forecast: null, location: null, weatherError: null });
+  assert.equal(plan.hero.state, 'wapda');
+  assert.equal(plan.hero.title, 'On WAPDA since 4:05 pm');
+  assert.match(plan.hero.body, /91% but is not being used.*52\.0 V.*50\.1 V/);
+  assert.deepEqual([plan.latest?.loadW, plan.latest?.pvW, plan.latest?.gridW, plan.latest?.gridUp, plan.latest?.battV], [254, 61, 193, true, 50.1]);
+  assert.deepEqual([plan.latest?.flow.sunToHouse, plan.latest?.flow.wapdaToHouse], [61, 193]);
+  assert.ok(plan.actions.some((a) => /waits for 52\.0 V/.test(a.title)));
+  // Only the WAPDA part is billed, not the whole house.
+  const day = dayDetail(history(row('10:00', 231, 1400, 0, 50, 90, 0, 0, 3400), row('11:00', 231, 1400, 0, 50, 90, 0, 0, 3400)), settings(), '2026-12-25');
+  assert.ok(Math.abs(day.gridKwh / day.loadKwh - 2000 / 3400) < 0.02, `${day.gridKwh} of ${day.loadKwh}`);
+});
+
+test('a model the app cannot read says so instead of showing zeros', () => {
+  const live = parseLive([{ title: 'Timestamp', val: '2026-12-25 16:37:00' }, { title: 'Mystery', val: '7' }]);
+  assert.equal(live.sample, null);
+  const plan = composePlan({ settings: settings(), now: n('2026-12-25 16:39:00'), today: [], yesterday: [], dayBefore: [], live: null, forecast: null, location: null, weatherError: null, unreadable: true });
+  assert.match(plan.hero.title, /new to the app/);
+  assert.equal(parseLive([{ title: 'Timestamp', val: '2026-12-25 16:37:00' }, { title: 'Model', val: 'PV1800' }, { title: 'AC Output Active Power', val: '300' }]).sample?.onBattery, true, 'a product name is not a mode');
+});
+
+test('several inverters on one account: listed, and the chosen one is followed', async () => {
+  const t = new MockTransport(); let want = '';
+  const inv = new InverterClient(t, undefined, undefined, () => want);
+  assert.deepEqual((await inv.devices()).map((p) => p.plugs.map((g) => [g.plug, g.online, g.inverters.map((d) => [d.serial, d.current])])), [[['W0000000000001', true, [['MOCKSN0001', true]]]]]);
+  await inv.addPlug('1001', 'W0012345678901', 'Roof');
+  const second = (await inv.devices())[0].plugs[1];
+  assert.deepEqual([second.plug, second.inverters[0].current, (await inv.device()).serial], ['W0012345678901', false, 'MOCKSN0001']);
+  want = second.inverters[0].key; inv.forget();
+  assert.deepEqual([(await inv.device()).serial, (await inv.devices())[0].plugs.map((g) => g.inverters[0].current)], ['MOCKSN0002', [false, true]]);
+  want = 'gone,1,1,x'; inv.forget();
+  assert.equal((await inv.device()).serial, 'MOCKSN0001', 'falls back to the first when the chosen one is gone');
+});
