@@ -2,11 +2,11 @@
 import { createHash } from 'node:crypto';
 import { explainRefusal } from './controls.js';
 import { AlertCenter, AlertEvent } from './alerts.js';
-import { InverterClient } from './inverter.js';
+import { InverterClient, Records, summarise } from './inverter.js';
 import { MockTransport, MockWeather } from './mock.js';
-import { nowNaive } from './naive.js';
+import { dateStr, hhmm, nowNaive } from './naive.js';
 import { PlanService } from './plan.js';
-import { DEFAULT_SETTINGS, EnergySettings, sanitizeSettings } from './planner.js';
+import { DEFAULT_SETTINGS, EnergySettings, analyzeDay, sanitizeSettings } from './planner.js';
 import { Device, FcmPush, FirebaseSetup } from './push.js';
 import type { Store } from './store.js';
 import { ApiError, HttpTransport, KNOX, LoginRefused, Transport } from './transport.js';
@@ -16,7 +16,10 @@ import { OpenMeteo, WeatherProvider } from './weather.js';
 const DAY = 86_400;
 /** Everything about a user disappears by itself after this long without opening the app or widget. */
 export const KEEP_S = 90 * DAY;
-const PARTS = ['login', 'settings', 'devices', 'alerts'] as const;
+const PARTS = ['login', 'settings', 'devices', 'alerts', 'past'] as const;
+/** Each day's production, added up from the inverter's readings: [kWh, most power in W, when]. Collected a few days per check, going back. */
+export interface Past { days: Record<string, [number, number, string]>; back?: string; empty?: number; done?: boolean; device?: string }
+const PAST_DAYS = 400, PER_CHECK = 6;
 
 interface Login { user: string; pass: string; zone: string; refused?: boolean }
 type AlertState = { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string>; perf?: Record<string, number>; perfAt?: string };
@@ -270,6 +273,49 @@ export class Accounts {
     this.live.delete(u.id);
   }
 
+  private async past(id: string): Promise<Past> { const k = this.key(id, 'past'), [raw] = await this.o.store.read([k]); return this.vault.open<Past>(k, raw) ?? { days: {} }; }
+
+  /**
+   * Adds a few more days to the record: the last two first, then further back until the inverter has nothing older.
+   * Returns true when something was learned.
+   */
+  async collect(u: User, p: Past, max = PER_CHECK): Promise<boolean> {
+    const today = dateStr(u.now()), day = (k: number) => dateStr(u.now() - k * 86400), which = u.settings.device ?? '';
+    if (p.device !== undefined && p.device !== which) { p.days = {}; delete p.back; delete p.done; p.empty = 0; }
+    let changed = p.device !== which; p.device = which;
+    const take = async (d: string): Promise<boolean> => {
+      const h = await u.inverter.history(d);
+      if (h.length < 50) return false;
+      const sorted = [...h].sort((a, b) => b.pvW - a.pvW), top = sorted[Math.min(2, sorted.length - 1)]; // third highest: a single spike is not a record
+      p.days[d] = [Math.round(analyzeDay(h, u.settings, d).solarKwh * 100) / 100, Math.round(top.pvW), hhmm(top.ts)];
+      return true;
+    };
+    for (const d of [day(1), day(2)]) if (!p.days[d] && max > 0) { max--; if (await take(d)) changed = true; }
+    while (!p.done && max-- > 0) {
+      const next = dateStr(Date.parse(`${p.back ?? day(2)}T00:00:00Z`) / 1000 - 86400);
+      if (next < day(PAST_DAYS) || next >= today) { p.done = true; changed = true; break; }
+      p.empty = (await take(next)) ? 0 : (p.empty ?? 0) + 1;
+      p.back = next; changed = true;
+      if (p.empty >= 21) p.done = true; // three weeks of nothing: that is where the history starts
+    }
+    for (const d of Object.keys(p.days)) if (d < day(PAST_DAYS + 30)) delete p.days[d];
+    return changed;
+  }
+
+  /** Long-term production: the platform's own daily totals when it keeps them, otherwise what was added up from readings. */
+  async records(u: User): Promise<Records> {
+    let r: Records | null = null;
+    try { r = await u.inverter.records(); } catch (e) { if (e instanceof LoginRefused) throw e; }
+    if (u.mock) return r ?? summarise([], null);
+    const p = await this.past(u.id);
+    if (!Object.keys(p.days).length && !p.back) { if (await this.collect(u, p, 4)) await this.save(u.id, 'past', p); } // first look: start at once
+    const mine = Object.entries(p.days), peak = mine.reduce<[string, number, string] | null>((a, [d, v]) => (!a || v[1] > a[1] ? [d, v[1], v[2]] : a), null);
+    const byMonth = new Map<string, number>();
+    for (const [d, v] of mine) byMonth.set(d.slice(0, 7), Math.max(byMonth.get(d.slice(0, 7)) ?? 0, v[1]));
+    const base = r?.days.length ? r : summarise(mine.map(([d, v]) => [d, v[0]] as [string, number]).filter((x) => x[1] > 0), r?.totalKwh ?? null);
+    return { ...base, peak, peaks: [...byMonth].sort(), filling: !p.done };
+  }
+
   async mayAsk(u: User, perDay: number): Promise<boolean> { return (await this.o.store.count(`ask:${u.id}`, DAY)) <= perDay; }
 
   /** Check every user's inverter and send alerts. One user's failure never affects another's. */
@@ -284,8 +330,10 @@ export class Accounts {
         r.alerts += (await u.alerts.process(await u.plans.plan(true), u.now())).length;
         const after = JSON.stringify(u.alerts.export());
         // Never bring back data for an account that was deleted while we were checking it.
-        if (after === before && u.push.export().length === devices) { r.checked++; return; }
+        const past = await this.past(id), learned = await this.collect(u, past).catch((e) => { if (e instanceof LoginRefused) throw e; return false; });
+        if (after === before && u.push.export().length === devices && !learned) { r.checked++; return; }
         if (!(await this.o.store.read([this.key(id, 'login')]))[0]) return;
+        if (learned) await this.save(id, 'past', past);
         if (after !== before) await this.save(id, 'alerts', u.alerts.export());
         if (u.push.export().length !== devices) await this.save(id, 'devices', u.push.export());
         r.checked++;

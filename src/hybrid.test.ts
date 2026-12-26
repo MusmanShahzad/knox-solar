@@ -322,3 +322,26 @@ test('long-term records: daily totals over the months, the best day and month', 
   const dead = new InverterClient({ call: (a, p) => { if (a === 'queryPlantEnergyMonthPerDay') throw new Error('no'); return t.call(a, p); } }, () => 0, local);
   await assert.rejects(dead.records(), /did not give the long-term history/);
 });
+
+test('history is added up from readings when the platform keeps no daily totals', async () => {
+  const { Accounts } = await import('./accounts.js'), { LocalStore } = await import('./store.js'), { nowNaive } = await import('./naive.js');
+  const ms = Date.UTC(2026, 11, 17, 10, 20), local = () => nowNaive(new Date(ms), 'Asia/Karachi'), world = new MockTransport(local);
+  let asked: string[] = [];
+  const transport = () => ({ call: async (a: string, p: any) => {
+    if (a === 'queryPlantEnergyMonthPerDay') return { perday: [] };
+    if (a === 'queryPlantEnergyTotal') return { energy: '0' };
+    if (a === 'queryDeviceDataOneDay') { asked.push(String(p.date)); if (String(p.date) < '2026-12-05') return { title: [], row: [] }; }
+    return world.call(a, p);
+  } });
+  const accounts = new Accounts({ store: new LocalStore(null, () => ms), secret: 'x'.repeat(40), firebase: {} as any, maxUsers: 5, transport: transport as any, weather: new (await import('./mock.js')).MockWeather(world.world), nowMs: () => ms });
+  const token = await accounts.signIn('someone', 'right-pass', 'Asia/Karachi', '1.1.1.1'), u = (await accounts.who(token))!;
+  let r = await accounts.records(u);
+  assert.ok(r.filling && r.days.length >= 3 && r.days.every(([, v]) => v > 0), 'the first look already has a few days');
+  assert.ok(r.peak && r.peak[1] > 1000 && /^\d\d:\d\d$/.test(r.peak[2]));
+  for (let k = 0; k < 8; k++) await accounts.tick();
+  r = await accounts.records(u);
+  assert.deepEqual([r.since, r.days.at(-1)![0], r.filling], ['2026-12-05', '2026-12-16', false]);
+  assert.equal(r.bestDay![1], Math.max(...r.days.map((d) => d[1])));
+  asked = []; await accounts.tick();
+  assert.deepEqual(asked.filter((d) => d < '2026-12-15'), [], 'once the start is found it stops looking further back');
+});

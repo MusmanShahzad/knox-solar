@@ -9,8 +9,24 @@ export { plainName } from './readings.js';
 export interface Reading { value: string; unit: string }
 export type Readings = Record<string, Reading>;
 
-/** Long-term production, from the platform's own daily totals. */
-export interface Records { days: Array<[string, number]>; months: Array<[string, number]>; totalKwh: number | null; bestDay: [string, number] | null; bestMonth: [string, number] | null; since: string | null }
+/** Long-term production: a total for each day, from the platform's own daily totals or added up from the inverter's readings. */
+export interface Records {
+  days: Array<[string, number]>; months: Array<[string, number]>; totalKwh: number | null; bestDay: [string, number] | null; bestMonth: [string, number] | null; since: string | null;
+  /** The most power the panels gave at one time: day, watts, time of day. Known only when built from readings. */
+  peak?: [string, number, string] | null;
+  /** The best power seen in each month, the same way. */
+  peaks?: Array<[string, number]>;
+  /** True while older days are still being collected. */
+  filling?: boolean;
+}
+export function summarise(days: Array<[string, number]>, totalKwh: number | null): Records {
+  days = [...days].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const byMonth = new Map<string, number>();
+  for (const [d, v] of days) byMonth.set(d.slice(0, 7), (byMonth.get(d.slice(0, 7)) ?? 0) + v);
+  const months = [...byMonth].map(([k, v]) => [k, Math.round(v * 10) / 10] as [string, number]);
+  const top = <T extends [string, number]>(v: T[]) => v.reduce<T | null>((a, b) => (!a || b[1] > a[1] ? b : a), null);
+  return { days, months, totalKwh, bestDay: top(days), bestMonth: top(months), since: days[0]?.[0] ?? null };
+}
 export interface PlantInfo {
   name: string;
   city: string;
@@ -252,11 +268,7 @@ export class InverterClient {
       days.sort((a, b) => (a[0] < b[0] ? -1 : 1));
       let totalKwh: number | null = null;
       try { const v = Number((await this.t.call('queryPlantEnergyTotal', { plantid: c.pid }))?.energy); if (v > 0) totalKwh = Math.round(v * 10) / 10; } catch (e) { if (e instanceof LoginRefused) throw e; }
-      const byMonth = new Map<string, number>();
-      for (const [d, v] of days) byMonth.set(d.slice(0, 7), (byMonth.get(d.slice(0, 7)) ?? 0) + v);
-      const months = [...byMonth].map(([k, v]) => [k, Math.round(v * 10) / 10] as [string, number]);
-      const top = <T extends [string, number]>(v: T[]) => v.reduce<T | null>((a, b) => (!a || b[1] > a[1] ? b : a), null);
-      return { days, months, totalKwh, bestDay: top(days), bestMonth: top(months), since: days[0]?.[0] ?? null };
+      return summarise(days, totalKwh);
     });
   }
 

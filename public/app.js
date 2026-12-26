@@ -193,9 +193,10 @@ async function loadRecords() {
 }
 function drawRecords() {
   const r = records, kwh = (v) => `${v.toFixed(v < 100 ? 1 : 0)} kWh`, long = (d) => dateFmt(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), mon = (ym, o = { month: 'long', year: 'numeric' }) => dateFmt(`${ym}-01`, o);
-  if (!r.bestDay) { $('rec-title').textContent = 'No long-term history yet'; $('rec-body').textContent = 'The inverter has not reported daily totals.'; $('rec-months').innerHTML = $('rec-table').innerHTML = ''; return; }
+  if (!r.bestDay) { $('rec-title').textContent = r.filling ? 'Collecting your history' : 'No long-term history yet'; $('rec-body').textContent = r.filling ? 'The app is adding up your past days from the inverter, a few at a time. Look again in an hour.' : 'The inverter has not reported daily totals.'; $('rec-months').innerHTML = $('rec-table').innerHTML = ''; $('rec-verdict').hidden = true; return; }
   $('rec-title').textContent = nb(`Best day: ${kwh(r.bestDay[1])}`);
-  $('rec-body').textContent = nb(`That was ${long(r.bestDay[0])}. The best month was ${mon(r.bestMonth[0])}, with ${kwh(r.bestMonth[1])}.`);
+  $('rec-body').textContent = nb(`That was ${long(r.bestDay[0])}. The best month was ${mon(r.bestMonth[0])}, with ${kwh(r.bestMonth[1])}.${r.filling ? ` Still collecting older days: so far back to ${dateFmt(r.since, { day: 'numeric', month: 'long', year: 'numeric' })}.` : ''}`);
+  panelVerdict(r);
   const max = Math.max(...r.months.map((m) => m[1])), pick = (ym) => {
     const days = r.days.filter((d) => d[0].startsWith(ym)), top = days.reduce((a, b) => (b[1] > a[1] ? b : a)), sum = days.reduce((a, d) => a + d[1], 0);
     $('rec-month').textContent = nb(`${mon(ym)}: ${kwh(sum)} over ${days.length} days, about ${kwh(sum / days.length)} a day. Best day ${dateFmt(top[0], { day: 'numeric', month: 'long' })}, ${kwh(top[1])}.`);
@@ -210,11 +211,28 @@ function drawRecords() {
   $('rec-table').innerHTML = [
     ['Best day', `${kwh(r.bestDay[1])}, ${dateFmt(r.bestDay[0], { day: 'numeric', month: 'long', year: 'numeric' })}`],
     ['Best month', `${kwh(r.bestMonth[1])}, ${mon(r.bestMonth[0])}`],
+    ...(r.peak ? [['Most power at once', `${watts(r.peak[1])}, ${dateFmt(r.peak[0], { day: 'numeric', month: 'long', year: 'numeric' })} at ${hm(r.peak[2])}`]] : []),
     ['Lowest day', `${kwh(low[1])}, ${dateFmt(low[0], { day: 'numeric', month: 'long', year: 'numeric' })}`],
     ['Last 30 days', `about ${kwh(avg)} a day`],
     [r.totalKwh ? 'Made since it was installed' : 'Made in these months', `${kwh(all)}${tariff ? `, worth about ${rs(all * tariff)}` : ''}`],
     ['History starts', dateFmt(r.since, { day: 'numeric', month: 'long', year: 'numeric' })],
   ].map(([k, v]) => row(k, nb(v))).join('');
+}
+
+// Are the panels doing what panels of their size should? Judged on the best power they ever gave, against their size.
+function panelVerdict(r) {
+  const el = $('rec-verdict'), kw = plan?.settings?.panelKw, guessed = (plan?.assumed ?? []).includes('panelKw');
+  el.hidden = !r.peak;
+  if (!r.peak) return;
+  const summer = (r.peaks ?? []).some(([ym]) => ['05', '06', '07', '08'].includes(ym.slice(5))), share = kw ? r.peak[1] / (kw * 1000) : 0;
+  let title, body, good = null;
+  if (!kw || guessed) { title = 'Add your panel size to judge the panels'; body = `The most they have given at once is ${watts(r.peak[1])}. Put the size of your panels in Settings, Your system (number of panels × watts on each), and this page will say whether that is good.`; }
+  else if (!summer) { title = 'Too early to judge the panels'; body = `Their best so far is ${watts(r.peak[1])}, ${Math.round(share * 100)}% of the ${kw} kW installed, but the record has no summer month yet. Winter sun is weak, so this says little.`; }
+  else if (share >= 0.7) { good = true; title = 'The panels are doing well'; body = `At their best they gave ${watts(r.peak[1])}, ${Math.round(share * 100)}% of the ${kw} kW installed. Healthy panels reach 70 to 90% on a clear summer day.`; }
+  else if (share >= 0.55) { title = 'The panels are a little under what they should give'; body = `Their best was ${watts(r.peak[1])}, ${Math.round(share * 100)}% of the ${kw} kW installed. That can be dust, heat or some shade. Wash them and compare a clear day.`; }
+  else { good = false; title = 'The panels give much less than their size'; body = `Their best ever was ${watts(r.peak[1])}, only ${Math.round(share * 100)}% of the ${kw} kW installed. Either the inverter holds them back (a full battery and a small load leave the sun nowhere to go) or something is wrong: a string not connected, shade, or a fault. Test it: on a clear noon, with the battery below 80%, run heavy appliances and watch the Sun number. If it stays low, have the installer check both strings.`; }
+  el.className = `verdict${good === true ? ' good' : good === false ? ' bad' : ''}`;
+  el.innerHTML = `<h2>${esc(title)}</h2><p>${esc(nb(body))}</p>`;
 }
 
 // A day's weather on one line.

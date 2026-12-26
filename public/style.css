@@ -400,3 +400,7 @@ body.touring{overflow:hidden}
 .months button b{font-size:.72rem;font-weight:600;color:var(--ink)}
 .months button[aria-pressed=true]{background:var(--glaze);color:var(--ink)}
 .months .sk{flex:1 0 20px}
+
+.verdict.good{border-color:var(--tank)}
+.verdict.bad{border-color:var(--brick);border-width:2px}
+.verdict p{margin:6px 0 0}

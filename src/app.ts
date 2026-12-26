@@ -107,7 +107,7 @@ export function createHandler(d: AppDeps) {
           return send(200, { device, faults, controls, readings: Object.entries(live.readings).map(([name, r]) => ({ name, ...r })) });
         }
         case 'GET /api/devices': return send(200, { plants: await u.inverter.devices() });
-        case 'GET /api/records': return send(200, await u.inverter.records());
+        case 'GET /api/records': return send(200, await d.accounts.records(u));
         case 'GET /api/control': { // one at a time: each asks the inverter itself
           const c = (await u.inverter.controls()).find((x) => x.id === url.searchParams.get('id'));
           return c ? send(200, { value: await u.inverter.readControl(c) }) : send(404, { error: 'This inverter does not have that setting.' });
