@@ -112,25 +112,16 @@ export function timeline(el, hours, opts = {}) {
   }
   // While the sun is up, the hours with cloud, rain or worse are shaded above the curves; the sun's path runs through the day.
   const up = Math.max(25, ...hours.map((h) => h.alt ?? 0)), sunY = (alt) => f1(p1 - 4 - (Math.max(0, alt) / up) * (p1 - p0 - 18));
-  let sky = '', arcs = '', row = '';
+  let sky = '', arcs = '';
   if (hasSky) {
     const lit = [];
     hours.forEach((h, i) => { if (h.alt <= 0) return; if (BOX[h.sky]) sky += `<rect class="skybox${h.sky === 'partly' ? ' mild' : ''}" x="${f1(x(i) + 0.75)}" y="${p0}" width="${f1(bw - 1.5)}" height="${p1 - p0}" rx="3" fill="${BOX[h.sky]}"/>`; const last = lit[lit.length - 1]; if (last && last[1] === i - 1) last[1] = i; else lit.push([i, i]); });
-    const worst = ['storm', 'snow', 'rain', 'fog', 'cloudy', 'partly', 'clear'];
     for (const [i0, i1] of lit) {
       const pts = Array.from({ length: i1 - i0 + 1 }, (_, k) => [x(i0 + k + 0.5), sunY(hours[i0 + k].alt)]);
       if (pts.length > 1) arcs += `<path class="arc" d="M${pts[0]}${curve(pts)}"/>`;
-      // Along the top: how warm, and the sky, a few times through the day. The worst weather of each part is the one shown.
-      const width = (i1 - i0 + 1) * bw, parts = Math.floor(width / 40);
-      for (let k = 0; k < parts; k++) {
-        const a = i0 + Math.floor(((i1 - i0 + 1) * k) / parts), b = i0 + Math.floor(((i1 - i0 + 1) * (k + 1)) / parts) - 1, m = Math.round((a + b) / 2), h = hours[m];
-        const kinds = hours.slice(a, b + 1).map((q) => q.sky).filter(Boolean), kind = worst.find((w) => kinds.includes(w)) ?? null, cx = Math.min(W - 14, Math.max(14, x(m + 0.5)));
-        if (kind) row += `<g transform="translate(${f1(cx)} 14) scale(.72)">${skyGlyph(kind, false)}</g>`;
-        if (h.tempC != null) row += `<text class="temp" x="${f1(cx)}" y="${kind ? 40 : 30}" text-anchor="middle">${h.tempC}°</text>`;
-      }
     }
   }
-  s += `${sky}${under}${hill}${lines}${arcs}<path class="base" d="M0,${p1}H${W}"/><g class="toprow">${row}</g>`;
+  s += `${sky}${under}${hill}${lines}${arcs}<path class="base" d="M0,${p1}H${W}"/>`;
   const live = hours.map((h, i) => (h.none ? -1 : i)).filter((i) => i >= 0);
 
   // The ribbon names the colours: what runs the house, hour by hour.
@@ -183,7 +174,7 @@ export function timeline(el, hours, opts = {}) {
   const taken = [];
   const tick = (i, text, bold) => {
     const half = text.length * 3.5, px = Math.min(W - half, Math.max(half, x(i)));
-    if (!taken.every(([q, h]) => Math.abs(q - px) >= h + half + 8)) return;
+    if (!taken.every(([q, h]) => Math.abs(q - px) >= h + half + 5)) return;
     taken.push([px, half]);
     s += `<text class="clock${bold ? ' strong' : ''}" x="${px}" y="${H - 8}" text-anchor="middle">${text}</text>`;
   };
@@ -193,23 +184,32 @@ export function timeline(el, hours, opts = {}) {
   if (!opts.now && hours[0].hour === 0) tick(0, '12 am', false);
 
   // The chosen hour: a line through every row, with a handle on the bar to drag.
-  s += `<g class="pickline"><line class="cursor" y1="${p0 - 4}" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/><circle class="pd pd-sun" r="5"/><circle class="pd pd-use" r="5"/></g><g class="body" visibility="hidden"></g></svg>`;
+  s += `<g class="pickline"><line class="cursor" y1="34" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/><circle class="pd pd-sun" r="5"/><circle class="pd pd-use" r="5"/></g><g class="body" visibility="hidden"></g><g class="tpill" visibility="hidden"></g></svg>`;
   const keep = el.querySelector('input')?.value;
   el.innerHTML = `${s}<input type="range" min="0" max="${n - 1}" step="1" value="0" aria-label="Choose an hour">`;
   el.style.setProperty('--bw', `${bw}px`);
 
   const input = el.querySelector('input'), line = el.querySelector('.pickline'), body = el.querySelector('.body');
   // The sun or the moon, wearing that hour's weather, heads the line; a dot on each curve shows what is read off it.
-  const dots = [el.querySelector('.pd-sun'), el.querySelector('.pd-use')];
+  const dots = [el.querySelector('.pd-sun'), el.querySelector('.pd-use')], pill = el.querySelector('.tpill');
   const stand = (i) => {
     const h = hours[i];
     dots[0].setAttribute('visibility', h.none || h.pvW <= 15 ? 'hidden' : 'visible'); dots[0].setAttribute('cy', ya(h.pvW ?? 0));
     dots[1].setAttribute('visibility', h.none ? 'hidden' : 'visible'); dots[1].setAttribute('cy', ya(h.loadW ?? 0));
-    if (!hasSky || h.none) { body.setAttribute('visibility', 'hidden'); return; }
+    // The head of the line: that hour's weather and how warm it is. One hour, one temperature.
+    const temp = h.tempC == null ? '' : `${h.tempC}°`, night = hasSky && h.alt <= 0;
+    if (!hasSky || (!temp && !h.sky)) pill.setAttribute('visibility', 'hidden');
+    else {
+      const w = 34 + temp.length * 8.5, cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, x(i + 0.5)));
+      pill.setAttribute('visibility', 'visible');
+      pill.setAttribute('transform', `translate(${f1(cx)} 20)`);
+      pill.innerHTML = `<rect x="${f1(-w / 2)}" y="-14" width="${f1(w)}" height="28" rx="14"/><g transform="translate(${f1(-w / 2 + 15)} 0) scale(.68)">${skyGlyph(h.sky ?? 'clear', night)}</g><text x="${f1(-w / 2 + 28)}" y="5">${temp}</text>`;
+    }
+    // By day the sun stands at its real height on its path.
+    if (!hasSky || h.none || h.alt <= 0) { body.setAttribute('visibility', 'hidden'); return; }
     body.setAttribute('visibility', 'visible');
-    // By day the sun stands at its real height; at night a moon keeps the top of the line.
-    body.setAttribute('transform', `translate(${f1(Math.min(W - 13, Math.max(13, x(i + 0.5))))} ${h.alt > 0 ? sunY(h.alt) : p0 + 15})`);
-    body.innerHTML = `<circle class="halo" r="12"/><g transform="scale(.85)">${skyGlyph('clear', h.alt <= 0)}</g>`;
+    body.setAttribute('transform', `translate(${f1(Math.min(W - 13, Math.max(13, x(i + 0.5))))} ${sunY(h.alt)})`);
+    body.innerHTML = `<circle class="halo" r="12"/><g transform="scale(.85)">${skyGlyph('clear', false)}</g>`;
   };
   const show = (i) => {
     stand(i);

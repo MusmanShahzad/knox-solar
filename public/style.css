@@ -529,3 +529,10 @@ body.touring{overflow:hidden}
 .chart .skybox.mild{opacity:.3}
 .chart .arc{stroke:var(--marigold);opacity:.75}
 @media (prefers-color-scheme:dark){.chart .skybox.mild{opacity:.3}.chart .arc{opacity:.7}}
+
+/* The head of the line: one hour's weather and temperature */
+.chart .tpill rect{fill:var(--field);stroke:var(--rule);stroke-width:1.5}
+.chart .tpill text{font-size:14px;font-weight:700;fill:var(--ink)}
+.chart .tpill .g-cloud{fill:#AEBBC9}.chart .tpill .g-cloud.wet{fill:#8FA0B3}
+.chart .tpill{transition:transform .12s ease-out}
+@media (prefers-reduced-motion:reduce){.chart .tpill{transition:none}}

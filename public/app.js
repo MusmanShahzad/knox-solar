@@ -129,7 +129,7 @@ function header() {
 
 // Now
 function renderNow() {
-  const hrs = plan.forecast.hours, l = plan.latest;
+  const hrs = plan.forecast.hours.slice(0, 24), l = plan.latest; // the chart shows a full day ahead; the advice looks further
   const say = (i) => {
     const h = hrs[i], d = dayName(h.time);
     return `${d === 'Today' ? '' : `${d} `}${clock(h.hour)}: battery ${Math.round(h.socPct)}%, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.gridW >= 50 ? `, WAPDA ${watts(h.gridW)}` : ''}`;
@@ -823,7 +823,7 @@ $('use-location').addEventListener('click', () => {
 const TOUR = [
   ['#hero', 'The answer comes first', 'This line always says what is running the house: the sun, the battery or WAPDA.'],
   ['#use-block', 'The picture', 'Moving dots show where the power is going. A thicker pipe carries more.'],
-  ['.seg[data-group=now]', 'Two short pages', 'Right now shows this moment. Ahead shows the next 36 hours, so you can plan heavy appliances.'],
+  ['.seg[data-group=now]', 'Two short pages', 'Right now shows this moment. Ahead shows the next 24 hours, so you can plan heavy appliances.'],
   ['#tabs', 'The sections', 'Days is your history. Inverter holds its settings. Alerts lists what happened while you were away.'],
   ['#plant-btn', 'Your inverter', 'Tap the name to see every inverter on your account and switch between them.'],
   ['#open-settings', 'Your details', 'Add your panel size, battery size and location here. The forecast gets better with them.'],
