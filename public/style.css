@@ -474,3 +474,32 @@ body.touring{overflow:hidden}
 .chart .on-wapda g{fill:none;stroke:#fff}
 .chart .word{font-size:13px}
 @media (prefers-color-scheme:dark){.g-moon path{stroke:none}}
+
+/* Calmer chart: soft tints under the line, the strong colours only in the bar */
+.chart{--batt-a:#9FDAD5;--batt-b:#D6F0ED;--wapda-soft:#F4CFC3}
+.chart .f-wapda{fill:var(--wapda-soft)}
+.chart .gridl{stroke-dasharray:1 5;stroke-linecap:round}
+.chart .day{stroke:var(--rule);stroke-width:1.5;stroke-dasharray:none;opacity:1}
+.chart .use{stroke-width:2.25}
+.chart .pickline .cursor{stroke:var(--ink);stroke-width:1.5;opacity:.55}
+.chart .thumb{fill:var(--field);stroke:var(--ink);stroke-width:2}
+.chart .grip{stroke:var(--ink);stroke-width:2;stroke-linecap:round;opacity:.6}
+.chart .pickline{transition:transform .12s ease-out}
+@media (prefers-reduced-motion:reduce){.chart .pickline{transition:none}}
+@media (prefers-color-scheme:dark){.chart{--batt-a:#2F7F7C;--batt-b:#234F5C;--wapda-soft:#6A3327}}
+/* The chosen hour, as a small card of numbers */
+.readout{display:block;padding-top:10px;min-height:96px;color:var(--ink)}
+.readout .rd-top{display:flex;align-items:center;gap:10px}
+.readout .rd-top svg{flex:none;width:34px;height:34px;border-radius:9px}
+.readout .rd-top b{flex:1;display:block;font-size:1rem;line-height:1.25}
+.readout .runs{flex:none;margin:0;white-space:nowrap}
+.rd-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.rd-nums div{background:var(--page);border-radius:12px;padding:7px 10px 8px;border-top:3px solid var(--rule)}
+.rd-nums dt{font-size:.8rem;font-weight:600;color:var(--ink-2)}
+.rd-nums dd{font-size:1.12rem;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+.rd-nums .k-sun{border-top-color:var(--marigold)}.rd-nums .k-use{border-top-color:var(--ink)}.rd-nums .k-batt{border-top-color:#45B3AB}
+.readout .none{margin-top:10px}
+.readout .rd-top b small{display:block;font-size:.9rem;font-weight:500;color:var(--ink-2)}
+.readout .rd-top{flex-wrap:wrap}
+.readout .rd-top b{flex:1 1 110px;min-width:0}
+.readout .runs{max-width:100%;white-space:normal}

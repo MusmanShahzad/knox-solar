@@ -77,7 +77,7 @@ export function timeline(el, hours, opts = {}) {
   if (!W || !n) return;
   const id = `c${++uid}`, bw = W / n, x = (i) => +(i * bw).toFixed(1), f1 = (v) => +v.toFixed(1);
   const hasSky = hours.every((h) => typeof h.alt === 'number'), hasBatt = hours.some((h) => !h.none && h.battPct != null);
-  const p0 = 44, p1 = p0 + 140, r0 = p1 + 8, rh = 30, b0 = r0 + rh + 26, b1 = b0 + 32, foot = hasBatt ? b1 : r0 + rh, H = foot + 28;
+  const p0 = 44, p1 = p0 + 140, r0 = p1 + 8, rh = 26, b0 = r0 + rh + 26, b1 = b0 + 32, foot = hasBatt ? b1 : r0 + rh, H = foot + 28;
   const src = hours.map((h) => (h.none ? null : h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt'));
   const runs = [];
   src.forEach((k, i) => { const last = runs[runs.length - 1]; if (last && last.k === k) last.b = i; else runs.push({ k, a: i, b: i }); });
@@ -90,7 +90,7 @@ export function timeline(el, hours, opts = {}) {
     ${clip('wapda')}${clip('batt')}</defs>`;
 
   // A faint line every six hours; a stronger one where a new day begins.
-  hours.forEach((h, i) => { if (i && h.hour % 6 === 0) s += `<path class="${h.hour === 0 ? 'day' : 'gridl'}" d="M${x(i)},${p0 - 6}V${p1}"/>`; });
+  hours.forEach((h, i) => { if (i && h.hour % 6 === 0) s += `<path class="${h.hour === 0 ? 'day' : 'gridl'}" d="M${x(i)},${p0 - 6}V${foot + 6}"/>`; });
 
   // Stretches of hours that have readings.
   const spans = [];
@@ -106,7 +106,7 @@ export function timeline(el, hours, opts = {}) {
     const area = (pts) => `M${pts[0]}${curve(pts)}V${p1}H${pts[0][0]}Z`;
     under += `<path class="f-batt" fill="url(#${id}t)" clip-path="url(#${id}b)" d="${area(use)}"/>`;
     hill += `<path class="f-sun" fill="url(#${id}y)" d="${area(sun)}"/>`;
-    lines += `<path class="f-wapda" fill="url(#${id}h)" clip-path="url(#${id}w)" d="${area(use)}"/><path class="sunline" d="M${sun[0]}${curve(sun)}"/><path class="use" d="M${use[0]}${curve(use)}"/>`;
+    lines += `<path class="f-wapda" clip-path="url(#${id}w)" d="${area(use)}"/><path class="sunline" d="M${sun[0]}${curve(sun)}"/><path class="use" d="M${use[0]}${curve(use)}"/>`;
   }
   s += `${under}${hill}${lines}<path class="base" d="M0,${p1}H${W}"/>`;
 
@@ -128,7 +128,7 @@ export function timeline(el, hours, opts = {}) {
     const temp = h && h.tempC != null ? `${h.tempC}°` : '', pic = h && h.sky ? `<g transform="scale(.7)">${skyGlyph(h.sky, night)}</g>` : '';
     if (!line1 && !temp && !pic) return;
     const w2 = temp.length * 7 + (pic ? 20 : 0), w = Math.max(line1.length * 7, w2), hgt = (line1 ? 15 : 0) + (w2 ? 17 : 0);
-    const cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, px)), cy = py - 12 - hgt / 2;
+    const cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, px)), cy = py - 19 - hgt / 2;
     if (!room(cx, cy, w, hgt)) return;
     let y = cy - hgt / 2;
     if (line1) { s += `<text class="nl ${cls}" x="${f1(cx)}" y="${f1(y + 11.5)}" text-anchor="middle">${line1}</text>`; y += 15; }
@@ -138,7 +138,7 @@ export function timeline(el, hours, opts = {}) {
     const lit = (i) => (hasSky ? hours[i].alt > 0 : hours[i].pvW > 15);
     // The best of the sun in each stretch of daylight.
     let day = [];
-    const best = () => { const v = day.filter((i) => !hours[i].none); if (v.length) { const i = v.reduce((a, k) => (hours[k].pvW > hours[a].pvW ? k : a)); if (hours[i].pvW > 150) node(x(i + 0.5), ya(hours[i].pvW), 'n-sun', kw(hours[i].pvW), hasSky ? hours[i] : null); } day = []; };
+    const best = () => { const v = day.filter((i) => !hours[i].none); if (v.length) { const i = v.reduce((a, k) => (hours[k].pvW > hours[a].pvW ? k : a)); if (hours[i].pvW > 150 && !(opts.now && i < 2)) node(x(i + 0.5), ya(hours[i].pvW), 'n-sun', kw(hours[i].pvW), hasSky ? hours[i] : null); } day = []; }; // the present hour is in the numbers below
     hours.forEach((_, i) => { if (lit(i)) day.push(i); else best(); });
     best();
     if (hasSky) {
@@ -163,10 +163,10 @@ export function timeline(el, hours, opts = {}) {
     for (const v of nodes) label(...v);
     // What the house draws, said once where there is room.
     const top = live.reduce((a, i) => (hours[i].loadW > hours[a].loadW ? i : a));
-    const shade = live.filter((i) => hours[i].pvW < hours[i].loadW), dim = shade.length ? shade.reduce((a, i) => (hours[i].loadW > hours[a].loadW ? i : a)) : top;
-    for (const i of [dim, ...shade.filter((_, k) => k % 3 === 1), top, live[0], live[live.length - 1]]) {
-      const text = `House ${kw(hours[i].loadW)}`, w = text.length * 7.2, cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, x(i + 0.5))), cy = ya(hours[i].loadW) - 13;
-      if (room(cx, cy, w, 16)) { s += `<text class="tag t-use" x="${f1(cx)}" y="${f1(cy + 4.5)}" text-anchor="middle">${text}</text>`; break; }
+    const shade = live.filter((i) => hours[i].pvW < hours[i].loadW), by = (v) => [...v].sort((p, q) => hours[q].loadW - hours[p].loadW);
+    place: for (const dy of [-13, -29, 17]) for (const i of [...by(shade), ...by(live)]) {
+      const text = `House ${kw(hours[i].loadW)}`, w = text.length * 7.2, cx = Math.min(W - w / 2 - 1, Math.max(w / 2 + 1, x(i + 0.5))), cy = ya(hours[i].loadW) + dy;
+      if (cy + 8 < p1 && room(cx, cy, w, 16)) { s += `<text class="tag t-use" x="${f1(cx)}" y="${f1(cy + 4.5)}" text-anchor="middle">${text}</text>`; break place; }
     }
   }
 
@@ -216,45 +216,47 @@ export function timeline(el, hours, opts = {}) {
     }
   }
 
-  // Clock: the moments the source changes matter most; the rest is filled in every six hours.
-  const taken = [], free = (px, half) => px - half >= -2 && px + half <= W + 2 && taken.every(([q, h]) => Math.abs(q - px) >= h + half + 6);
+  // A regular clock, every six hours, under the same lines.
+  const taken = [];
   const tick = (i, text, bold) => {
     const half = text.length * 3.5, px = Math.min(W - half, Math.max(half, x(i)));
-    if (!free(px, half)) return;
+    if (!taken.every(([q, h]) => Math.abs(q - px) >= h + half + 8)) return;
     taken.push([px, half]);
     s += `<text class="clock${bold ? ' strong' : ''}" x="${px}" y="${H - 8}" text-anchor="middle">${text}</text>`;
   };
   if (opts.now) tick(0, 'now', true);
-  runs.forEach((r) => { if (r.a && r.k) tick(r.a, clock(hours[r.a].hour), true); });
-  hours.forEach((h, i) => { if (i && h.hour === 0 && h.midnight) tick(i, h.midnight, false); });
+  hours.forEach((h, i) => { if (i && h.hour === 0) tick(i, h.midnight ?? 'midnight', !!h.midnight); });
   hours.forEach((h, i) => { if (i && h.hour % 6 === 0) tick(i, clock(h.hour), false); });
+  if (!opts.now && hours[0].hour === 0) tick(0, '12 am', false);
 
-  s += `<line class="cursor" y1="${p0 - 8}" y2="${foot}" visibility="hidden"/><g class="body" visibility="hidden"></g></svg>`;
+  // The chosen hour: a line through every row, with a handle on the bar to drag.
+  s += `<g class="pickline"><line class="cursor" y1="${p0 - 8}" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/></g><g class="body" visibility="hidden"></g></svg>`;
   const keep = el.querySelector('input')?.value;
   el.innerHTML = `${s}<input type="range" min="0" max="${n - 1}" step="1" value="0" aria-label="Choose an hour">`;
   el.style.setProperty('--bw', `${bw}px`);
 
-  const input = el.querySelector('input'), cursor = el.querySelector('.cursor'), body = el.querySelector('.body');
+  const input = el.querySelector('input'), line = el.querySelector('.pickline'), body = el.querySelector('.body');
   // The sun or the moon, wearing that hour's weather, rides the curve to the chosen hour.
   const stand = (i) => {
     const h = hours[i];
     if (!hasSky || h.none) { body.setAttribute('visibility', 'hidden'); return; }
     body.setAttribute('visibility', 'visible');
     body.setAttribute('transform', `translate(${f1(Math.min(W - 15, Math.max(15, x(i + 0.5))))} ${f1(Math.max(18, topY(i)))})`);
-    body.innerHTML = `<circle class="halo" r="15"/>${skyGlyph(h.sky, h.alt <= 0)}`;
+    body.innerHTML = `<circle class="halo" r="14"/>${skyGlyph(h.sky, h.alt <= 0)}`;
   };
-  const pick = () => {
-    const i = +input.value, px = x(i + 0.5);
+  const show = (i) => {
     stand(i);
-    cursor.setAttribute('x1', px); cursor.setAttribute('x2', px); cursor.setAttribute('visibility', 'visible');
+    line.setAttribute('transform', `translate(${Math.min(W - 6, Math.max(6, x(i + 0.5)))} 0)`);
     input.setAttribute('aria-valuetext', opts.describe?.(i) ?? '');
-    el.dataset.picked = '1';
     opts.onHour?.(i);
   };
+  const pick = () => { el.dataset.picked = '1'; show(+input.value); };
   input.addEventListener('input', pick);
   input.addEventListener('pointerup', pick); // tapping the hour already chosen
-  input.setAttribute('aria-valuetext', opts.describe?.(0) ?? '');
-  if (keep !== undefined && el.dataset.picked && +keep < n) { input.value = keep; pick(); }
+  // Something is always chosen, so the numbers are there without being asked for: the present, or the sun's best hour.
+  const partial = live.length && live[live.length - 1] < n - 1, sunny = live.length ? live.reduce((a, i) => (hours[i].pvW > hours[a].pvW ? i : a)) : Math.min(n - 1, 12);
+  input.value = keep !== undefined && el.dataset.picked && +keep < n ? keep : opts.now ? 0 : partial ? live[live.length - 1] : sunny;
+  show(+input.value);
 }
 
 /** The three rows as grey shapes, while the readings are on their way. */

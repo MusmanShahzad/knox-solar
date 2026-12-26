@@ -32,7 +32,7 @@ An Android app and website for homes with a Knox hybrid inverter.
 - **Sets itself up:** reads the inverter's size, and estimates panel and battery size from your readings until you enter the real ones.
 - **Works with many kinds of inverter:** battery hybrids, off-grid units, two or three strings of panels, three-phase units, inverters with no battery, and systems that sell spare power to the grid. Each sees only what applies to it.
 - **Learns your panels:** the sun forecast is built from what your own panels gave in past sunshine, hour by hour, and each day is shown with its weather.
-- **One chart for the day:** the sun as a hill, the house as a line, the area under them coloured by what ran the house, with the weather and temperature marked at sunrise, the peak, sunset and night.
+- **One chart for the day:** the sun as a hill, the house as a line, the area under them coloured by what ran the house, with the weather and temperature marked at sunrise, the peak, sunset and night. A handle on the bar underneath picks any hour, and its numbers show in a small card.
 - **Goes back in time:** any past day, week by week, and the months on record.
 - **Notices dirty panels:** when they give less than they used to in the same sunshine, three days running, it says so.
 - **Understands hybrids that mix sources,** where sun, battery and WAPDA run the house at the same moment.

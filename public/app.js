@@ -140,11 +140,10 @@ function renderNow() {
   const how = plan.learnedFrom ? ` The sun forecast is learned from ${plan.learnedFrom} hours of what your own panels gave.` : plan.forecast.outlook.length ? ' The sun forecast uses a formula until a few sunny days are on record.' : '';
   $('where').textContent = `${!at ? '' : ` The weather is for ${at === 'plant location' ? "your plant's place on the Knox map" : /^-?\d/.test(at) ? 'the location you set' : at}.`}${sky}${how}`;
   if (tab === 'now' && subs.now === 'ahead' && hrs.length) {
-    const pts = hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'long' }), alt: h.alt, sky: h.sky, tempC: h.tempC, date: h.time.slice(0, 10) }));
+    const pts = hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'short' }), alt: h.alt, sky: h.sky, tempC: h.tempC, date: h.time.slice(0, 10), gridW: h.gridW }));
     timeline($('forecast'), pts, {
-      startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('forecast-readout'), pts[i], say(i)),
+      startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('forecast-readout'), pts[i], say(i).split(': ')[0]),
     });
-    if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Touch the chart and slide: the sun, moon and weather follow your finger.';
   }
 
   $('use-block').hidden = !l?.flow;
@@ -238,9 +237,12 @@ function panelVerdict(r) {
 }
 
 // What the chosen hour says: a small picture of its sky, the hour and weather, then the numbers.
-function readout(el, h, line) {
-  const at = line.indexOf(': '), when = line.slice(0, at), rest = line.slice(at + 2), sky = skyWords(h), src = h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt';
-  el.innerHTML = `${h.alt == null ? '' : `<svg viewBox="-19 -19 38 38" aria-hidden="true"><rect x="-19" y="-19" width="38" height="38" fill="${skyColor(h.alt, h.sky)}"/>${skyGlyph(h.sky, h.alt <= 0)}</svg>`}<span><b>${esc(nb(`${when}${sky ? `, ${sky}` : ''}`))}</b><span>${esc(nb(rest.charAt(0).toUpperCase() + rest.slice(1)))}</span>${h.none ? '' : `<span class="runs ${src}"><i></i>${{ sun: 'Running on sun, no WAPDA', batt: 'Running on battery, no WAPDA', wapda: 'Running on WAPDA' }[src]}</span>`}</span>`;
+function readout(el, h, when) {
+  const sky = skyWords(h), src = h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt';
+  const runs = h.none ? '' : h.gridW >= 50 ? `On WAPDA, ${watts(h.gridW)}` : h.wapdaMin >= 1 && src !== 'wapda' ? `WAPDA for ${Math.round(h.wapdaMin)} min` : { sun: 'On sun', batt: 'On battery', wapda: 'On WAPDA' }[src];
+  const cell = (k, name, v) => `<div class="${k}"><dt>${name}</dt><dd>${esc(nb(v))}</dd></div>`;
+  el.innerHTML = `<div class="rd-top">${h.alt == null ? '' : `<svg viewBox="-19 -19 38 38" aria-hidden="true"><rect x="-19" y="-19" width="38" height="38" fill="${skyColor(h.alt, h.sky)}"/>${skyGlyph(h.sky, h.alt <= 0)}</svg>`}<b>${esc(nb(when))}${sky ? `<small>${esc(nb(sky.charAt(0).toUpperCase() + sky.slice(1)))}</small>` : ''}</b>${runs ? `<span class="runs ${h.gridW >= 50 || h.wapdaMin >= 1 ? 'wapda' : src}"><i></i>${esc(nb(runs))}</span>` : ''}</div>
+    ${h.none ? '<p class="none">No readings this hour.</p>' : `<dl class="rd-nums">${cell('k-sun', 'Sun', watts(h.pvW))}${cell('k-use', 'House', watts(h.loadW))}${h.battPct == null ? '' : cell('k-batt', 'Battery', `${Math.round(h.battPct)}%`)}</dl>`}`;
 }
 // The weather of a whole day as one small picture.
 const dayKind = (w) => (!w ? null : /thunder/i.test(w.sky) ? 'storm' : /snow/i.test(w.sky) ? 'snow' : /rain/i.test(w.sky) ? 'rain' : /^fog/i.test(w.sky) ? 'fog' : /^cloudy/i.test(w.sky) ? 'cloudy' : /partly/i.test(w.sky) ? 'partly' : 'clear');
@@ -303,9 +305,8 @@ function renderDays() {
   $('day-prev').disabled = false; $('day-next').disabled = d.date >= plan.generatedAt.slice(0, 10);
   if (has && tab === 'days' && subs.days === 'day') {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
-    const pts = d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples, alt: h.alt, sky: h.sky, tempC: h.tempC, date: d.date }));
-    timeline($('day-chart'), pts, { floorPct: plan.settings.batteryFloorPct, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('day-readout'), pts[i], say(i)) });
-    if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide: the sun, moon and weather follow your finger.';
+    const pts = d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples, alt: h.alt, sky: h.sky, tempC: h.tempC, date: d.date, wapdaMin: h.wapdaMin }));
+    timeline($('day-chart'), pts, { floorPct: plan.settings.batteryFloorPct, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('day-readout'), pts[i], clock(pts[i].hour)) });
   }
   $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'It did not run at all.' : 'No readings.'}</li>`;
   const lasted = (m) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} min`);
