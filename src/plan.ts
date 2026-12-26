@@ -1,10 +1,11 @@
 /** Stitches inverter data + weather + settings into the single "plan" the dashboard shows. */
 import {
   Assessment, DayOutlook, DayReport, EnergySettings, HourForecast, Insight, Sample, SimHour, SolarWindow,
-  analyzeDay, assess, calibrate, dailyOutlook, freeSolarWindows, hourlyLoadProfile, missingForPlanning,
+  analyzeDay, assess, calibrate, dailyOutlook, durationsH, freeSolarWindows, hourlyLoadProfile, missingForPlanning,
   recommendations, simulate, trimToAvoidGrid,
 } from './planner.js';
 import { Naive, dateStr, fmtFull, hourOf, nowNaive, startOfDay } from './naive.js';
+import { Flow, flowOf, sumFlow } from './flow.js';
 import { LoadEvent, detectLoads } from './appliances.js';
 import { Action, Hero, REASON, buildActions, buildHero } from './voice.js';
 import type { InverterClient, PlantInfo } from './inverter.js';
@@ -30,6 +31,8 @@ export interface DayDetail extends DaySummary {
   hours: Array<{ hour: number; pvW: number; loadW: number; battPct: number | null; wapdaMin: number; samples: number }>;
   wapda: Array<{ start: string; end: string; minutes: number; kwh: number; why: string }>;
   loads: LoadEvent[];
+  /** kWh along each path. */
+  flow: Flow;
 }
 
 export interface Money {
@@ -53,6 +56,8 @@ export interface Plan {
   latest: null | {
     ts: string; ageMin: number; pvW: number; loadW: number; battPct: number | null; loadPct: number | null;
     onBattery: boolean; overLimit: boolean;
+    /** Watts along each path right now. */
+    flow: Flow;
   };
   assessment: Assessment;
   calibration: number;
@@ -83,6 +88,20 @@ export interface PlanInputs {
   location: Plan['location'];
   weatherError: string | null;
   plantName?: string;
+}
+
+/** Everything the app shows about one day of samples. */
+export function dayDetail(d: Sample[], s: EnergySettings, date: string): DayDetail {
+  const r = analyzeDay(d, s, date);
+  return {
+    date, samples: r.samples, solarKwh: r.solarKwh, loadKwh: r.loadKwh, gridKwh: r.gridKwhEst,
+    selfSufficiencyPct: r.selfSufficiencyPct, gridMinutes: r.gridMinutes,
+    gridRs: s.tariffPerKwh > 0 ? Math.round(r.gridKwhEst * s.tariffPerKwh) : null,
+    hours: r.hourly.map((h) => ({ hour: h.hour, pvW: h.avgPvW, loadW: h.avgLoadW, battPct: h.battPct, wapdaMin: h.gridMinutes, samples: h.samples })),
+    wapda: r.gridSpans.filter((g) => g.minutes >= 10).map((g) => ({ start: g.start, end: g.end, minutes: g.minutes, kwh: g.kwh, why: REASON[g.reason] })),
+    loads: detectLoads(d).slice(0, 5),
+    flow: sumFlow(d, durationsH(d)),
+  };
 }
 
 /** Pure: all the numbers and advice for one moment in time. */
@@ -122,21 +141,8 @@ export function composePlan(i: PlanInputs): Plan {
     recs.push(...recommendations(sim, windows, outlook, s, calib, i.now));
   }
 
-  const details: DayDetail[] = days
-    .map((d, k) => {
-      const date = dateStr(i.now - k * 86400);
-      const r = k === 0 ? todayRep : k === 1 ? yesterdayRep : analyzeDay(d, s, date);
-      return {
-        date, samples: r.samples, solarKwh: r.solarKwh, loadKwh: r.loadKwh, gridKwh: r.gridKwhEst,
-        selfSufficiencyPct: r.selfSufficiencyPct, gridMinutes: r.gridMinutes,
-        gridRs: s.tariffPerKwh > 0 ? Math.round(r.gridKwhEst * s.tariffPerKwh) : null,
-        hours: r.hourly.map((h) => ({ hour: h.hour, pvW: h.avgPvW, loadW: h.avgLoadW, battPct: h.battPct, wapdaMin: h.gridMinutes, samples: h.samples })),
-        wapda: r.gridSpans.filter((g) => g.minutes >= 10).map((g) => ({ start: g.start, end: g.end, minutes: g.minutes, kwh: g.kwh, why: REASON[g.reason] })),
-        loads: detectLoads(d).slice(0, 5),
-      };
-    })
-    .reverse();
-  const week: DaySummary[] = details.map(({ hours: _h, wapda: _w, loads: _l, ...d }) => d);
+  const details: DayDetail[] = days.map((d, k) => dayDetail(d, s, dateStr(i.now - k * 86400))).reverse();
+  const week: DaySummary[] = details.map(({ hours: _h, wapda: _w, loads: _l, flow: _f, ...d }) => d);
 
   let money: Money | null = null;
   if (s.tariffPerKwh > 0) {
@@ -173,7 +179,7 @@ export function composePlan(i: PlanInputs): Plan {
 
   const liveOut: Plan['latest'] = latest && ageMin !== null ? {
       ts: fmtFull(latest.ts), ageMin, pvW: Math.round(latest.pvW), loadW: Math.round(latest.loadW),
-      battPct: latest.battPct, loadPct: latest.loadPct, onBattery: latest.onBattery, overLimit,
+      battPct: latest.battPct, loadPct: latest.loadPct, onBattery: latest.onBattery, overLimit, flow: flowOf(latest),
     } : null;
   const voice = { now: i.now, latest: liveOut, today: todayRep, yesterday: yesterdayRep, hours: sim, trimW };
 

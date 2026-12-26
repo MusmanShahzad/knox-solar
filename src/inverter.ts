@@ -1,6 +1,7 @@
 /** Inverter data on top of a Transport: device chain, live readings, daily history. */
 import { Transport, ApiError, LoginRefused } from './transport.js';
 import type { Sample } from './planner.js';
+import { Control, explainRefusal, matchOption, parseControls } from './controls.js';
 import { Naive, nowNaive, parseNaive, dateStr } from './naive.js';
 
 export interface Reading { value: string; unit: string }
@@ -46,6 +47,7 @@ function toSample(get: (name: string) => unknown): Sample | null {
   const ts = parseNaive(String(get('Timestamp') ?? ''));
   if (ts === null) return null;
   const mode = String(get('Model') ?? '');
+  const volts = numOrNull(get('Battery Voltage')), amps = numOrNull(get('Battery Charging Current'));
   return {
     ts,
     pvW: Math.max(0, numOrNull(get('PV1 Charging Power')) ?? 0),
@@ -54,6 +56,7 @@ function toSample(get: (name: string) => unknown): Sample | null {
     loadPct: numOrNull(get('Output Load Percent')),
     gridV: numOrNull(get('Grid Voltage')),
     onBattery: mode.toLowerCase().includes('battery'),
+    ...(volts !== null && amps !== null ? { chargeW: Math.round(volts * amps) } : {}),
   };
 }
 
@@ -111,7 +114,19 @@ function plantFrom(p: any): PlantInfo {
   };
 }
 
-interface Chain { pid: string; pn: string; dev: Record<string, unknown>; plant: PlantInfo }
+/** The account works, but there is no inverter data behind it yet. */
+export class NoInverter extends ApiError {}
+
+export interface Fault { text: string; at: string; until: string | null; open: boolean }
+export interface DeviceInfo { plug: string; serial: string; online: boolean | null; firmware: string }
+
+export function parseFaults(raw: any): Fault[] {
+  return (Array.isArray(raw?.warning) ? raw.warning : []).filter((w: any) => w?.desc).map((w: any) => ({
+    text: String(w.desc), at: String(w.gts ?? ''), until: w.cts ? String(w.cts) : null, open: w.handle !== true && !w.cts,
+  }));
+}
+
+interface Chain { collector: any;  pid: string; pn: string; dev: Record<string, unknown>; plant: PlantInfo }
 
 export class InverterClient {
   private chainCache: { at: number; v: Chain } | null = null;
@@ -138,14 +153,14 @@ export class InverterClient {
   private async resolveChain(): Promise<Chain> {
     try {
       const plants = (await this.t.call('queryPlants', { page: 0, pagesize: 20 }))?.plant;
-      if (!Array.isArray(plants) || plants.length === 0) throw new ApiError('No solar plant found on this account');
+      if (!Array.isArray(plants) || plants.length === 0) throw new NoInverter('No solar plant found on this account');
       const pid = String(plants[0].pid);
       const collectors = (await this.t.call('queryCollectors', { plantid: pid, page: 0, pagesize: 50 }))?.collector;
-      if (!Array.isArray(collectors) || collectors.length === 0) throw new ApiError('No data collector found on this plant');
+      if (!Array.isArray(collectors) || collectors.length === 0) throw new NoInverter('No data collector found on this plant');
       const pn = String(collectors[0].pn);
       const devs = (await this.t.call('queryCollectorDevices', { pn }))?.dev;
-      if (!Array.isArray(devs) || devs.length === 0) throw new ApiError('No inverter found on this data collector');
-      const v: Chain = { pid, pn, dev: devs[0], plant: plantFrom(plants[0]) };
+      if (!Array.isArray(devs) || devs.length === 0) throw new NoInverter('No inverter found on this data collector');
+      const v: Chain = { collector: collectors[0], pid, pn, dev: devs[0], plant: plantFrom(plants[0]) };
       this.chainCache = { at: this.nowS(), v };
       return v;
     } catch (e) {
@@ -176,5 +191,57 @@ export class InverterClient {
     const c = await this.chain();
     const ttl = date === dateStr(this.nowN()) ? TODAY_TTL_S : PAST_TTL_S;
     return this.cached(`hist:${date}`, ttl, async () => parseHistory(await this.t.call('queryDeviceDataOneDay', { ...InverterClient.dev(c), date })));
+  }
+
+  async device(): Promise<DeviceInfo> {
+    const c = await this.chain(), d = InverterClient.dev(c);
+    const status = await this.cached('status', 120, async () => {
+      const r = await this.t.call('queryDeviceStatus', { device: `${d.pn},${d.devcode},${d.devaddr},${d.sn}` });
+      return numOrNull(r?.device?.[0]?.status);
+    }).catch(() => null);
+    return { plug: d.pn, serial: d.sn, online: status === null ? null : status !== 1, firmware: String(c.collector?.fireware ?? c.collector?.firmware ?? '') };
+  }
+
+  /** The inverter's own fault log, newest first. */
+  async faults(): Promise<Fault[]> {
+    const d = InverterClient.dev(await this.chain());
+    return this.cached('faults', 600, async () => {
+      try { return parseFaults(await this.t.call('queryDeviceWarning', { ...d, i18n: 'en_US', page: 0, pagesize: 20 })); } catch (e) {
+        if (e instanceof ApiError && /NO_RECORD|NOT_FOUND_DEVICE_WARNING/.test(e.message)) return [];
+        throw e;
+      }
+    });
+  }
+
+  /** Which settings this model has. */
+  async controls(): Promise<Control[]> {
+    const d = InverterClient.dev(await this.chain());
+    return this.cached('controls', STATIC_TTL_S, async () => {
+      try { return parseControls(await this.t.call('queryDeviceCtrlField', { ...d, i18n: 'en_US' })); } catch (e) {
+        if (explainRefusal(e)) return []; // no settings over the internet for this model or account
+        throw e;
+      }
+    });
+  }
+
+  /** Asks the inverter itself, which takes a few seconds. Null when it does not answer. */
+  async readControl(c: Control, fresh = false): Promise<string | null> {
+    if (fresh) this.cache.delete(`ctrl:${c.id}`);
+    try {
+      return await this.cached(`ctrl:${c.id}`, 300, async () => {
+        const v = matchOption(c, (await this.t.call('queryDeviceCtrlValue', { ...InverterClient.dev(await this.chain()), id: c.id, i18n: 'en_US' }, true))?.val);
+        if (v === null) throw new ApiError('No value');
+        return v;
+      });
+    } catch (e) { if (e instanceof LoginRefused) throw e; return null; }
+  }
+
+  /** Sends one change. Returns true when the inverter took it, null when nobody confirmed. */
+  async writeControl(c: Control, value: string): Promise<true | null> {
+    if (!c.kind || !c.options.some((o) => o.value === value)) throw new ApiError('Not allowed');
+    this.cache.delete(`ctrl:${c.id}`); this.cache.delete('live');
+    const r = await this.t.call('ctrlDevice', { ...InverterClient.dev(await this.chain()), id: c.id, val: value }, true);
+    if (Number(r?.status) === 1) throw new ApiError('ctrlDevice: the inverter refused');
+    return Number(r?.status) === 0 ? true : null;
   }
 }

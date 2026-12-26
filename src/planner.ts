@@ -91,10 +91,12 @@ export interface Sample {
   gridV: number | null;
   /** true = load runs from battery/solar ("Battery Mode"); false = WAPDA/grid feeds it ("Line Mode"). */
   onBattery: boolean;
+  /** Power going into the battery, when the inverter reports battery volts and amps. */
+  chargeW?: number | null;
 }
 
 /** Hours each sample "owns": until the next sample, capped. */
-function durationsH(samples: Sample[]): number[] {
+export function durationsH(samples: Sample[]): number[] {
   return samples.map((s, i) => {
     const secs = i + 1 < samples.length ? samples[i + 1].ts - s.ts : DEFAULT_STEP_S;
     return Math.min(Math.max(secs, 0), MAX_GAP_S) / 3600;

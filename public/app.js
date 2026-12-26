@@ -1,5 +1,6 @@
 // Knox Solar. The same page runs in a browser and inside the Android app. All outside text goes through esc().
 import { clock, tank, watts } from './chart.js';
+import { flowPicture, flowWords, icon } from './flow.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -24,6 +25,7 @@ let session = store.get('session') || '';
 for (const old of ['dashboardKey', 'serverUrl', 'lastPlan', 'plan2']) store.set(old, null); // from earlier versions
 let plan = null, health = {}, alerts = [], push = { server: null, phone: null, error: '' };
 let tab = 'now', dayIndex = null, trouble = null, loading = false, started = false, chat = [], filled = false;
+let inv = null, invError = '', otherDay = null;
 
 // Talking to the server
 class SignedOut extends Error {}
@@ -53,6 +55,7 @@ function header() {
   let h, action = null, state = plan?.hero.state ?? 'waiting';
   if (tab === 'days' && plan) h = daysHeadline();
   else if (tab === 'alerts') h = alertsHeadline();
+  else if (tab === 'inverter') h = inverterHeadline();
   else if (tab === 'ask') h = { title: 'Ask about your solar', body: 'Claude answers from your own readings and forecast.' };
   else if (plan) h = plan.hero;
   else h = { title: 'Reading your inverter', body: '' };
@@ -95,18 +98,13 @@ function renderNow() {
     if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Slide along the chart to see any hour.';
   }
 
-  if (l) {
-    const sun = Math.min(l.pvW, l.loadW), spare = Math.max(0, l.pvW - l.loadW);
-    let parts;
-    if (!l.onBattery) parts = [['wapda', 'WAPDA', l.loadW]];
-    else if (spare > 0) parts = [['house', 'House', l.loadW], (l.battPct ?? 0) >= 99 ? ['unused', 'Going unused', spare] : ['batt', 'Into the battery', spare]];
-    else parts = [['sun', 'Sun', sun], ['batt', 'Battery', l.loadW - sun]];
-    parts = parts.filter((p) => p[2] > 0);
-    $('use').innerHTML = `<h2>${l.onBattery && spare > 0 ? `The sun is giving ${watts(l.pvW)}` : `The house is using ${watts(l.loadW)}`}</h2>
-      <div class="split" aria-hidden="true">${parts.map(([k, , w]) => `<i class="k-${k}" style="flex-grow:${Math.max(1, Math.round(w))}"></i>`).join('')}</div>
-      <ul class="keys">${parts.map(([k, name, w]) => `<li><i class="k-${k}"></i><span>${name} <b>${watts(w)}</b></span></li>`).join('')}</ul>
-      ${!l.onBattery && l.pvW > 50 ? `<p class="none">The panels are putting ${watts(l.pvW)} into the battery.</p>` : ''}`;
-  } else $('use').innerHTML = '';
+  $('use-block').hidden = !l?.flow;
+  if (l?.flow) {
+    $('use-title').textContent = nb(`The house is using ${watts(l.loadW)}`);
+    const words = flowWords(l.flow, true);
+    flowPicture($('use'), l.flow, { battPct: l.battPct, format: watts, live: true, label: words });
+    $('use-words').textContent = words;
+  }
 
   $('todo').innerHTML = plan.actions.length ? plan.actions.map((a) => {
     const [day, ...rest] = a.when.split(', ');
@@ -137,18 +135,21 @@ function renderDays() {
   if (dayIndex === null || dayIndex >= days.length) dayIndex = days.length - 1;
   $('week').innerHTML = days.map((d, i) => {
     const grid = Math.min(d.gridKwh, d.loadKwh), own = d.loadKwh - grid;
-    return `<button aria-pressed="${i === dayIndex}" data-i="${i}" aria-label="${esc(dayName(d.date))}: used ${d.loadKwh.toFixed(1)} kilowatt hours, ${d.gridKwh.toFixed(1)} from WAPDA">
+    return `<button aria-pressed="${!otherDay && i === dayIndex}" data-i="${i}" aria-label="${esc(dayName(d.date))}: used ${d.loadKwh.toFixed(1)} kilowatt hours, ${d.gridKwh.toFixed(1)} from WAPDA">
       <span class="bar">${grid > 0.05 ? `<i class="grid k-wapda" style="height:${(grid / max) * 100}%"></i>` : ''}<i class="own" style="height:${(own / max) * 100}%"></i></span><span class="day">${dateFmt(d.date, { weekday: 'short' })}</span></button>`;
   }).join('');
   $('week').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
-    dayIndex = +b.dataset.i; delete $('day-chart').dataset.picked; renderDays(); $('week').children[dayIndex].focus({ preventScroll: true });
+    dayIndex = +b.dataset.i; otherDay = null; $('day-pick').value = ''; delete $('day-chart').dataset.picked; renderDays(); $('week').children[dayIndex].focus({ preventScroll: true });
   }));
 
-  const d = days[dayIndex], price = plan.settings.tariffPerKwh;
+  $('day-pick').max = plan.generatedAt.slice(0, 10);
+  const d = otherDay ?? days[dayIndex], price = plan.settings.tariffPerKwh;
   const cost = (kwh) => (price > 0 ? `, ${rs(kwh * price)}` : '');
   $('day-title').textContent = daysFrom(d.date) > -2 ? `${dayName(d.date)}, ${dateFmt(d.date, { day: 'numeric', month: 'long' })}` : dateFmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' });
   const has = d.samples > 0;
   $('day-facts').innerHTML = has ? nb(`The house used <b>${d.loadKwh.toFixed(1)} kWh</b>. The panels made ${d.solarKwh.toFixed(1)} kWh and WAPDA supplied <b>${d.gridKwh < 0.05 ? 'nothing' : `${d.gridKwh.toFixed(1)} kWh${cost(d.gridKwh)}`}</b>.`) : 'The inverter sent no readings this day.';
+  $('day-flow').hidden = !has || !d.flow;
+  if (has && d.flow) flowPicture($('day-flow'), d.flow, { battPct: null, format: (v) => `${v.toFixed(1)} kWh`, live: false, label: flowWords(d.flow, false) });
   $('day-chart').hidden = $('day-readout').hidden = !has;
   if (has && tab === 'days') {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
@@ -158,6 +159,108 @@ function renderDays() {
   $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'It did not run at all.' : 'No readings.'}</li>`;
   $('day-loads').innerHTML = d.loads.length ? d.loads.map((e) => `<li><h3>${esc(guessName(e.guess))}</h3><span class="kwh">${e.kwh.toFixed(1)} kWh</span><p>${nb(`${watts(e.watts)} from ${hm(e.start)} ${e.ongoing ? 'and still running' : `to ${hm(e.end)}`}`)}. ${e.onGridPct >= 95 ? 'All on WAPDA.' : e.onGridPct >= 5 ? `${e.onGridPct}% on WAPDA.` : 'No WAPDA.'}</p></li>`).join('') + '<li class="none" style="display:block">Names are guesses from the size and length of each load.</li>' : `<li class="none" style="display:block">${has ? 'No big loads.' : 'No readings.'}</li>`;
 }
+
+$('day-pick').addEventListener('change', async (e) => {
+  const date = e.target.value;
+  if (!date || !plan) return;
+  $('day-title').textContent = 'Opening that day';
+  try { otherDay = await api(`/api/day?date=${encodeURIComponent(date)}`, { timeout: 60000 }); delete $('day-chart').dataset.picked; renderDays(); } catch (err) {
+    if (err instanceof SignedOut) signedOut(err.message); else { otherDay = null; renderDays(); $('day-facts').textContent = err.message; }
+  }
+});
+
+// Inverter: its own settings, faults and readings
+const MODES = {
+  battery: { name: 'Battery first', order: ['sun', 'batt', 'wapda'], what: 'Sun, then battery. WAPDA comes on only when the battery is low.', title: 'Battery before WAPDA', ask: 'The house will run on sun and battery. WAPDA comes on only when the battery is low.' },
+  solar: { name: 'Solar first', order: ['sun', 'wapda', 'batt'], what: 'Sun, then WAPDA. On most models the battery waits for load-shedding.', title: 'Sun first, then WAPDA', ask: 'On most models WAPDA comes on whenever the sun is not enough, so expect to use more of it than with Battery first.' },
+  wapda: { name: 'WAPDA first', order: ['wapda', 'batt'], what: 'WAPDA runs the house. The battery is kept for load-shedding.', title: 'WAPDA before battery', ask: 'The house will run on WAPDA even when the battery is full, and your bill will go up. If WAPDA goes off, the battery takes over.' },
+};
+const CHARGE = { solaronly: 'Only the sun charges the battery', solar: 'The sun charges the battery first, then WAPDA', solarwapda: 'The sun and WAPDA charge the battery together', wapda: 'WAPDA charges the battery first' };
+const power = () => inv?.controls?.find((c) => c.kind === 'power' && c.options.some((o) => MODES[o.mode]));
+const chosen = (c) => c?.options.find((o) => o.value === c.value);
+const optionName = (c, o) => (c.kind === 'power' && MODES[o.mode]?.name) || (c.kind === 'charge' && CHARGE[o.mode]) || o.label;
+function inverterHeadline() {
+  const c = power(), m = MODES[chosen(c)?.mode];
+  if (invError && !inv) return { title: "Can't reach the inverter", body: invError };
+  if (!inv || (c && c.value === undefined)) return { title: 'Asking your inverter', body: 'This takes a few seconds.' };
+  if (m) return { title: m.title, body: 'You can change what runs the house below.' };
+  return { title: inv.device.online === false ? 'The inverter is offline' : 'Your inverter', body: c ? 'It did not say which power source comes first.' : '' };
+}
+const row = (k, v) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`;
+function renderInverter() {
+  header();
+  if (!inv) { for (const id of ['power', 'more', 'faults', 'device', 'readings', 'locked']) $(id).innerHTML = ''; $('ctl-msg').textContent = ''; }
+  $('power-block').hidden = !inv; $('more-block').hidden = $('readings-block').hidden = $('locked-block').hidden = !inv;
+  if (!inv) return;
+  const c = power();
+  const rank = ['battery', 'solar', 'wapda'], at = (o) => (rank.includes(o.mode) ? rank.indexOf(o.mode) : 9);
+  $('power').innerHTML = c ? [...c.options].sort((a, b) => at(a) - at(b)).map((o) => {
+    const m = MODES[o.mode];
+    return `<button data-id="${esc(c.id)}" data-value="${esc(o.value)}" aria-pressed="${o.value === c.value}"${c.value === undefined ? ' disabled' : ''}><span class="order" aria-hidden="true">${(m?.order ?? []).map(icon).join('')}</span><b>${esc(optionName(c, o))}</b><span>${esc(m?.what ?? 'A mode of this model. See its manual.')}</span></button>`;
+  }).join('') : `<p class="none">${inv.controls === null ? 'Knox did not answer. Try again in a minute.' : 'This inverter or account does not allow changes over the internet. Use the buttons on the inverter.'}</p>`;
+  const more = (inv.controls ?? []).filter((x) => x.kind && x !== c);
+  $('more-block').hidden = !more.length;
+  $('more').innerHTML = more.map((x) => `<label class="pickone">${esc(x.kind === 'charge' ? 'What charges the battery' : x.name)}<select data-id="${esc(x.id)}"${x.value === undefined ? ' disabled' : ''}>${chosen(x) ? '' : `<option value="">${x.value === undefined ? 'Asking the inverter' : 'Unknown'}</option>`}${x.options.map((o) => `<option value="${esc(o.value)}"${o.value === x.value ? ' selected' : ''}>${esc(optionName(x, o))}</option>`).join('')}</select></label>`).join('');
+  $('faults').innerHTML = inv.faults === null ? '<li class="none" style="display:block">Knox did not answer.</li>' : inv.faults.length ? inv.faults.map((f) => `<li class="${f.open ? 'critical' : ''}"><time><b>${esc(plan && f.at ? dayName(f.at) : f.at.slice(0, 10))}</b>${f.at.length > 15 ? hm(f.at.slice(11, 16)) : ''}</time><div><h3>${esc(f.text)}</h3><p>${f.open ? 'Still active.' : 'Over.'}</p></div></li>`).join('') : '<li class="none" style="display:block">The inverter has not reported any.</li>';
+  $('device').innerHTML = [['Status', inv.device.online === null ? 'Unknown' : inv.device.online ? 'Online' : 'Offline'], ['Serial number', inv.device.serial], ['Wi-Fi plug', inv.device.plug], ['Plug firmware', inv.device.firmware]].filter(([, v]) => v).map(([k, v]) => row(k, v)).join('');
+  $('readings').innerHTML = inv.readings.map((x) => row(x.name, `${x.value}${x.unit ? ` ${x.unit}` : ''}`)).join('');
+  const locked = (inv.controls ?? []).filter((x) => !x.kind);
+  $('locked-block').hidden = !locked.length;
+  $('locked').innerHTML = locked.map((x) => row(x.name, x.value === undefined ? '…' : x.value === null ? 'No answer' : `${chosen(x)?.label ?? x.value}${x.unit ? ` ${x.unit}` : ''}`)).join('');
+}
+// The inverter answers one question at a time, so values fill in as they arrive.
+async function readValues(list, mine) {
+  for (const c of list) {
+    if (c.value !== undefined) continue;
+    try { c.value = (await api(`/api/control?id=${encodeURIComponent(c.id)}`, { timeout: 60000 })).value; } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); c.value = null; }
+    if (inv !== mine) return;
+    renderInverter();
+  }
+}
+async function loadInverter() {
+  if (inv && Date.now() - inv.at < 240_000) return;
+  invError = '';
+  try { const got = await api('/api/inverter', { timeout: 60000 }); got.at = Date.now(); inv = got; } catch (e) {
+    if (e instanceof SignedOut) return signedOut(e.message);
+    invError = e.message;
+    return renderInverter();
+  }
+  renderInverter();
+  const mine = inv, c = power();
+  await readValues([...(c ? [c] : []), ...(inv.controls ?? []).filter((x) => x.kind && x !== c)], mine);
+}
+$('locked-block').addEventListener('toggle', () => { if ($('locked-block').open && inv) readValues((inv.controls ?? []).filter((c) => !c.kind), inv); });
+function confirmFirst(title, body, yes) {
+  $('confirm-title').textContent = title; $('confirm-body').textContent = body; $('confirm-yes').textContent = yes;
+  $('confirm').returnValue = '';
+  $('confirm').showModal();
+  return new Promise((done) => $('confirm').addEventListener('close', () => done($('confirm').returnValue === 'yes'), { once: true }));
+}
+$('confirm-yes').addEventListener('click', () => $('confirm').close('yes'));
+$('confirm-no').addEventListener('click', () => $('confirm').close(''));
+async function change(id, value) {
+  const c = inv?.controls?.find((x) => x.id === id), o = c?.options.find((x) => x.value === value), msg = $('ctl-msg');
+  if (!o || o.value === c.value) return;
+  const name = optionName(c, o), m = c.kind === 'power' ? MODES[o.mode] : null;
+  if (!(await confirmFirst(c.kind === 'power' ? `Switch to ${name}?` : `Change to “${name}”?`, `${m ? m.ask : c.kind === 'charge' && o.mode && o.mode !== 'solaronly' ? 'Charging from WAPDA adds to your bill.' : 'This changes the setting on the inverter itself.'}${c.kind === 'power' ? ' Lights may flicker for a moment.' : ''}`, c.kind === 'power' ? `Switch to ${name}` : 'Change it'))) return renderInverter();
+  document.querySelectorAll('#power button,#more select').forEach((b) => { b.disabled = true; });
+  msg.className = 'note'; msg.textContent = 'Telling the inverter. This can take up to a minute.';
+  try {
+    const r = await api('/api/control', { method: 'PUT', body: { id, value }, timeout: 115000 });
+    c.value = r.confirmed ? r.value : null;
+    msg.textContent = r.confirmed ? `Done. The inverter is now set to ${name}.` : 'The inverter has not answered yet, so the change may or may not have worked. Look again in a minute.';
+    if (!r.confirmed) inv.at = 0;
+  } catch (e) {
+    if (e instanceof SignedOut) return signedOut(e.message);
+    msg.className = 'formerror';
+    msg.textContent = e instanceof Unreachable ? 'No answer. The change may still have worked: look again in a minute.' : e.message;
+    if (e instanceof Unreachable) inv.at = 0;
+  }
+  renderInverter();
+}
+$('power').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) change(b.dataset.id, b.dataset.value); });
+$('more').addEventListener('change', (e) => { if (e.target.value) change(e.target.dataset.id, e.target.value); });
+$('go-switch').addEventListener('click', () => show('inverter'));
 
 // Alerts and phone push
 function alertsHeadline() {
@@ -257,6 +360,7 @@ function show(name) {
   if (name === 'alerts') { markSeen(); renderPush(); }
   scrollTo(0, 0);
   render();
+  if (name === 'inverter') { $('ctl-msg').textContent = ''; renderInverter(); loadInverter(); }
 }
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
 
@@ -281,7 +385,7 @@ async function load(force = false) {
   } finally { loading = false; $('refresh').removeAttribute('aria-busy'); }
   render();
 }
-const refresh = (force) => Promise.all([load(force), loadAlerts()]);
+const refresh = (force) => { if (force && inv) inv.at = 0; return Promise.all([load(force), loadAlerts(), ...(force && tab === 'inverter' ? [loadInverter()] : [])]); };
 $('refresh').addEventListener('click', () => refresh(true));
 
 // Settings
@@ -326,16 +430,17 @@ async function forgetPhone() {
 
 // Signing in
 function signedOut(message = '') {
-  session = ''; plan = null; alerts = []; chat = []; trouble = null; filled = false; dayIndex = null;
+  session = ''; plan = null; alerts = []; chat = []; trouble = null; filled = false; dayIndex = null; inv = null; invError = ''; otherDay = null;
   Object.assign(push, { server: null, phone: null, error: '', checked: false });
   for (const k of ['session', 'plan', 'lastAlertId', 'tab']) store.set(k, null);
   $('msgs').textContent = ''; $('suggest').hidden = false;
-  for (const id of ['use', 'todo', 'sun', 'week', 'day-facts', 'alerts']) $(id).textContent = '';
+  for (const id of ['use', 'use-title', 'use-words', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked']) $(id).textContent = '';
   if (isApp) cap.Plugins?.Widget?.disconnect?.()?.catch?.(() => {});
   if ($('settings').open) $('settings').close();
   const f = $('login-form').elements;
   f.password.value = ''; f.server.value = BASE === HOME ? '' : BASE;
   $('login-msg').textContent = message;
+  joining(false);
   $('own-server').hidden = !isApp;
   if (!$('login').open) $('login').showModal();
 }
@@ -354,6 +459,22 @@ async function enter(token) {
   $('login').close();
   await start();
 }
+function joining(yes) { $('login-form').hidden = yes; $('join-form').hidden = !yes; $('login').scrollTop = 0; }
+$('to-join').addEventListener('click', () => { joining(true); $('join-form').elements.plug.focus(); });
+$('to-login').addEventListener('click', () => joining(false));
+$('join-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target.elements, msg = $('join-msg');
+  if (f.password.value !== f.again.value) { msg.textContent = 'The two passwords are not the same.'; return; }
+  if (isApp) BASE = address($('login-form').elements.server.value) ?? HOME;
+  $('join-go').disabled = true; msg.textContent = 'Asking Knox to make your account…';
+  try {
+    const { token } = await api('/api/signup', { method: 'POST', body: { plug: f.plug.value, user: f.user.value, password: f.password.value, email: f.email.value, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, timeout: 60000 });
+    ev.target.reset(); msg.textContent = '';
+    await enter(token);
+  } catch (e) { msg.textContent = e instanceof Unreachable ? "Can't reach the server. The account may still have been made: try signing in." : e.message; }
+  $('join-go').disabled = false;
+});
 $('login').addEventListener('cancel', (e) => e.preventDefault());
 $('login-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -380,7 +501,7 @@ async function start() {
   $('ask-tab').hidden = !health.ai || session === 'demo';
   $('account-row').hidden = session === 'demo'; $('demo-row').hidden = session !== 'demo';
   const last = store.get('tab');
-  show(['days', 'alerts'].includes(last) || (last === 'ask' && health.ai) ? last : 'now');
+  show(['days', 'alerts', 'inverter'].includes(last) || (last === 'ask' && health.ai) ? last : 'now');
   await Promise.all([refresh(), loadPush()]);
 }
 if (session) start(); else signedOut();

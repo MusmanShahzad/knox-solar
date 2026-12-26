@@ -116,8 +116,19 @@ function fields(r: Row): string[] {
   ];
 }
 
+/** Names and codes as a real 24 V hybrid reports them. */
+const MOCK_FIELDS: Array<{ id: string; name: string; unit?: string; item?: Array<{ key: string; val: string }>; now: string }> = [
+  { id: 'bse_output_source_priority', name: 'Output source priority', item: [{ key: '12336', val: 'Utility first' }, { key: '12337', val: 'Solar first' }, { key: '12338', val: 'SBU priority' }], now: 'SBU priority' },
+  { id: 'bat_charger_source_priority', name: 'Charger source priority', item: [{ key: '12337', val: 'Solar first' }, { key: '12338', val: 'Solar and Utility' }, { key: '12339', val: 'Solar only' }], now: 'Solar only' },
+  { id: 'ctl_buzzer', name: 'Buzzer alarm', item: [{ key: '0', val: 'Off' }, { key: '1', val: 'On' }], now: '1' },
+  { id: 'bat_max_charging_current', name: 'Max charging current', unit: 'A', now: '60' },
+  { id: 'bat_charging_bulk_voltage', name: 'Bulk charging voltage', unit: 'V', now: '28.2' },
+  { id: 'bat_type', name: 'Battery type', item: [{ key: '0', val: 'AGM' }, { key: '1', val: 'Flooded' }, { key: '2', val: 'User' }], now: '2' },
+];
+
 export class MockTransport implements Transport {
   readonly world: MockWorld;
+  private set = new Map<string, string>();
   constructor(private readonly nowN: () => Naive = nowNaive) { this.world = new MockWorld(nowN); }
 
   async call(action: string, params: Record<string, string | number> = {}): Promise<any> {
@@ -141,6 +152,17 @@ export class MockTransport implements Transport {
         const rows = date === today ? this.world.visible(date) : date < today ? this.world.day(date) : [];
         return { title: TITLES.map(([title, unit]) => ({ title, unit })), row: rows.map((r) => ({ field: fields(r) })) };
       }
+      case 'queryDeviceStatus':
+        return { device: [{ status: 0 }] };
+      case 'queryDeviceWarning':
+        return { total: 1, warning: [{ desc: 'Battery low', handle: true, gts: `${dateStr(this.nowN() - 2 * 86400)} 21:40:12`, cts: `${dateStr(this.nowN() - 86400)} 08:15:00` }] };
+      case 'queryDeviceCtrlField':
+        return { field: MOCK_FIELDS.map(({ now: _n, ...f }) => f) };
+      case 'queryDeviceCtrlValue':
+        return { val: this.set.get(String(params.id)) ?? MOCK_FIELDS.find((f) => f.id === params.id)?.now };
+      case 'ctrlDevice':
+        this.set.set(String(params.id), String(params.val));
+        return { dat: null, status: 0 };
       default:
         throw new ApiError(`Mock: unsupported action ${action}`);
     }

@@ -9,7 +9,8 @@
 import { createHash } from 'node:crypto';
 
 export interface Transport {
-  call(action: string, params?: Record<string, string | number>): Promise<any>;
+  /** `once`: never send twice after a network error, for calls that change something. */
+  call(action: string, params?: Record<string, string | number>, once?: boolean): Promise<any>;
 }
 
 export class ApiError extends Error {
@@ -33,6 +34,14 @@ const SOURCE = '1';
 export const DEFAULT_BASE = 'https://api.shinemonitor.com/public/';
 
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
+
+/** RC4, which the sign-up call requires. Node no longer ships it; do not use it for anything else. */
+export function rc4(key: string, text: string): Buffer {
+  const k = Buffer.from(key), s = Array.from({ length: 256 }, (_, i) => i), out = Buffer.from(text);
+  for (let i = 0, j = 0; i < 256; i++) { j = (j + s[i] + k[i % k.length]) & 255; [s[i], s[j]] = [s[j], s[i]]; }
+  for (let n = 0, i = 0, j = 0; n < out.length; n++) { i = (i + 1) & 255; j = (j + s[i]) & 255; [s[i], s[j]] = [s[j], s[i]]; out[n] ^= s[(s[i] + s[j]) & 255]; }
+  return out;
+}
 
 export interface HttpTransportOptions {
   user: string;
@@ -65,19 +74,19 @@ export class HttpTransport implements Transport {
     this.nowMs = o.nowMs ?? Date.now;
   }
 
-  private async getJson(url: string, label: string): Promise<any> {
+  private async getJson(url: string, label: string, tries = 3): Promise<any> {
     let lastErr = '';
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= tries; attempt++) {
       try {
         const res = await this.doFetch(url, { signal: AbortSignal.timeout(30_000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return await res.json();
       } catch (e) {
         lastErr = e instanceof Error ? e.message : String(e);
-        if (attempt < 3) await this.sleep(2000 * attempt);
+        if (attempt < tries) await this.sleep(2000 * attempt);
       }
     }
-    throw new ApiError(`${label}: network error after 3 tries (${lastErr})`);
+    throw new ApiError(`${label}: network error after ${tries} ${tries === 1 ? 'try' : 'tries'} (${lastErr})`);
   }
 
   /** Username goes in the query string; keep plain emails readable but never allow injection. */
@@ -112,9 +121,20 @@ export class HttpTransport implements Transport {
     await this.authInFlight;
   }
 
+  /** Creates a Knox account from the number on the inverter's Wi-Fi plug. Sent once: a repeat would say "already registered". */
+  async register(pn: string, email = ''): Promise<void> {
+    const pwd = rc4(sha1(pn), this.o.passwordSha1).toString('hex');
+    const action =
+      `&action=reg&usr=${HttpTransport.enc(this.o.user)}&pwd=${pwd}${email ? `&email=${encodeURIComponent(email)}` : ''}&sn=${encodeURIComponent(pn)}` +
+      `&company-key=${encodeURIComponent(this.o.companyKey)}&source=${SOURCE}&_app_client_=${APP_CLIENT}&_app_id_=${encodeURIComponent(this.o.appId)}&_app_version_=${APP_VERSION}`;
+    const salt = String(this.nowMs());
+    const resp = await this.getJson(`${this.base}?sign=${sha1(salt + this.o.passwordSha1 + action)}&salt=${salt}${action}`, 'Sign-up', 1);
+    if (resp?.err !== 0) throw new ApiError(`Sign-up failed: ${String(resp?.desc ?? 'unknown error')}`, resp?.err);
+  }
+
   clearSession(): void { this.token = null; this.secret = null; this.expiresAtMs = 0; }
 
-  async call(action: string, params: Record<string, string | number> = {}, retried = false): Promise<any> {
+  async call(action: string, params: Record<string, string | number> = {}, once = false, retried = false): Promise<any> {
     await this.ensureAuth();
     const qs = Object.entries(params).map(([k, v]) => `&${k}=${encodeURIComponent(String(v))}`).join('');
     const full =
@@ -123,13 +143,13 @@ export class HttpTransport implements Transport {
     const salt = String(this.nowMs());
     const sign = sha1(salt + this.secret + this.token + full);
     const url = `${this.base}?sign=${sign}&salt=${salt}&token=${encodeURIComponent(this.token!)}${full}`;
-    const resp = await this.getJson(url, action);
+    const resp = await this.getJson(url, action, once ? 1 : 3);
     if (resp?.err !== 0) {
       const desc = String(resp?.desc ?? 'API error');
       // Session died server-side: log in again once.
       if (!retried && /token|sign|auth|expire|login/i.test(desc)) {
         this.clearSession();
-        return this.call(action, params, true);
+        return this.call(action, params, once, true);
       }
       throw new ApiError(`${action}: ${desc}`, resp?.err);
     }

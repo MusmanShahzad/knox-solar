@@ -8,6 +8,7 @@ Found a problem? Please report it privately with **Security > Report a vulnerabi
 - Everything stored about a user (login, settings, phones, alerts) is encrypted with AES-256-GCM. The key, `APP_SECRET`, is kept outside the database. Usernames, sessions and phones appear in the database only as keyed hashes.
 - The phone keeps a random session token, never the password. Android backups of the app are turned off.
 - Sign-in is limited to 8 tries per account and 20 per address every 15 minutes.
+- Someone signed in can change a few harmless inverter settings, at most 12 times an hour. The server refuses every other setting, whatever the app sends, and each change is announced on all phones of the account.
 - If Knox rejects a stored login, the server stops using it.
 - Data is deleted when the user asks, and by itself after 90 days without use.
 

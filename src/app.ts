@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Accounts, HttpError, User } from './accounts.js';
 import { AiError, Assistant } from './ai.js';
-import { hhmm } from './naive.js';
+import { NoInverter } from './inverter.js';
+import { dateStr, hhmm } from './naive.js';
+import { dayDetail } from './plan.js';
 import { LoginRefused } from './transport.js';
 
 export interface AppDeps {
@@ -19,7 +21,7 @@ export interface AppDeps {
 /** Origins the installed phone app serves its own pages from. Tokens travel in a header, never in cookies. */
 const APP_ORIGINS = new Set(['http://localhost', 'https://localhost', 'capacitor://localhost']);
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', webmanifest: 'application/manifest+json', woff2: 'font/woff2' };
-const FILES = new Set(['index.html', 'app.js', 'chart.js', 'style.css', 'icon.svg', 'manifest.webmanifest', 'anek-latin.woff2']);
+const FILES = new Set(['index.html', 'app.js', 'chart.js', 'flow.js', 'style.css', 'icon.svg', 'manifest.webmanifest', 'anek-latin.woff2']);
 export const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const MAX_BODY = 12_000;
 const ASKS_PER_DAY = 20;
@@ -63,13 +65,15 @@ export function createHandler(d: AppDeps) {
         }
       }
       const at = `${method} ${path}`;
+      const address = () => (d.behindProxy ? String(req.headers['x-real-ip'] ?? '') : '') || req.socket?.remoteAddress || 'unknown';
       if (at === 'GET /api/health') return send(200, { ok: true, app: 'knox-solar', ai: !!d.assistant?.enabled });
 
       if (at === 'POST /api/login') {
         const b = await readJson(req);
-        const address = (d.behindProxy ? String(req.headers['x-real-ip'] ?? '') : '') || req.socket?.remoteAddress || 'unknown';
-        return send(200, { token: await d.accounts.signIn(b.user, b.password, b.zone, address) });
+        return send(200, { token: await d.accounts.signIn(b.user, b.password, b.zone, address()) });
       }
+
+      if (at === 'POST /api/signup') return send(200, { token: await d.accounts.signUp(await readJson(req), address()) });
 
       const token = /^Bearer (\S{1,100})$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '';
       user = await d.accounts.who(token);
@@ -87,12 +91,26 @@ export function createHandler(d: AppDeps) {
         }
         case 'GET /api/settings': return send(200, u.settings);
         case 'GET /api/alerts': return send(200, { alerts: u.alerts.list() });
+        case 'GET /api/day': {
+          const date = url.searchParams.get('date') ?? '', today = dateStr(u.now());
+          if (!/^20\d\d-\d\d-\d\d$/.test(date) || date > today) return send(400, { error: 'Choose a day in the past.' });
+          return send(200, dayDetail(await u.inverter.history(date), u.settings, date));
+        }
+        case 'GET /api/inverter': {
+          const [live, device, faults, controls] = await Promise.all([u.inverter.live(), u.inverter.device(), u.inverter.faults().catch(() => null), u.inverter.controls().catch(() => null)]);
+          return send(200, { device, faults, controls, readings: Object.entries(live.readings).map(([name, r]) => ({ name, ...r })) });
+        }
+        case 'GET /api/control': { // one at a time: each asks the inverter itself
+          const c = (await u.inverter.controls()).find((x) => x.id === url.searchParams.get('id'));
+          return c ? send(200, { value: await u.inverter.readControl(c) }) : send(404, { error: 'This inverter does not have that setting.' });
+        }
         case 'GET /api/push': return send(200, u.push.status());
       }
       if (u.mock) return send(403, { error: 'This is the demo. Sign in with your Knox account to do that.' });
       switch (at) {
         case 'POST /api/logout': await d.accounts.signOut(token); return send(200, { ok: true });
         case 'DELETE /api/account': await d.accounts.deleteAccount(u); await d.accounts.signOut(token); return send(200, { ok: true });
+        case 'PUT /api/control': { const b = await readJson(req); return send(200, await d.accounts.setControl(u, b.id, b.value)); }
         case 'PUT /api/settings': return send(200, await d.accounts.saveSettings(u, await readJson(req)));
         case 'POST /api/push/register': case 'POST /api/push/unregister': case 'POST /api/push/test': {
           if (!u.push.ready) return send(409, { error: 'Phone alerts are not set up on this server.' });
@@ -115,6 +133,7 @@ export function createHandler(d: AppDeps) {
     } catch (e) {
       if (e instanceof HttpError || e instanceof AiError) return send(e.status, { error: e.message });
       if (e instanceof LoginRefused && user) { await d.accounts.refuse(user.id).catch(() => {}); return send(401, { error: 'Knox no longer accepts this login. Sign in again.' }); }
+      if (e instanceof NoInverter) return send(409, { error: "Your account works, but Knox has no readings from your inverter yet. Make sure its Wi-Fi plug is online. New inverters can take 15 minutes to appear" });
       // Details stay in the log; people get a plain sentence.
       console.error('Request failed:', e instanceof Error ? e.message : 'unknown');
       return send(user ? 502 : 500, { error: user ? 'Knox did not answer. Trying again shortly' : 'Something went wrong. Try again.' });

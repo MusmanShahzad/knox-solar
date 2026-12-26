@@ -31,6 +31,7 @@
 <nav class="tabs" id="tabs" aria-label="Sections">
   <button data-tab="now" aria-current="page">Now</button>
   <button data-tab="days">Days</button>
+  <button data-tab="inverter">Inverter</button>
   <button data-tab="alerts">Alerts<i id="alert-dot" hidden><span class="sr">, new</span></i></button>
   <button data-tab="ask" id="ask-tab" hidden>Ask</button>
 </nav>
@@ -38,7 +39,7 @@
 <main class="wrap">
   <section class="tab" id="tab-now">
     <div class="col">
-      <section id="use"></section>
+      <section id="use-block"><h2 id="use-title"></h2><div class="flow" id="use"></div><p class="none" id="use-words"></p><button class="text" id="go-switch">Change power source</button></section>
       <section id="todo-block"><h2>What to do</h2><ol class="timetable" id="todo"></ol></section>
     </div>
     <section class="col" id="sun-block"><h2>Sun ahead</h2><div id="sun"></div></section>
@@ -47,14 +48,31 @@
   <section class="tab" id="tab-days" hidden>
     <div class="col">
       <div class="week" id="week" role="group" aria-label="Choose a day"></div>
+      <label class="pick">Another day<input type="date" id="day-pick" min="2015-01-01"></label>
       <h2 id="day-title"></h2>
       <p class="facts" id="day-facts"></p>
+      <div class="flow" id="day-flow"></div>
       <div class="tank" id="day-chart"></div>
       <p class="readout" id="day-readout"></p>
     </div>
     <div class="col">
       <section><h2>When WAPDA ran</h2><ol class="timetable" id="day-wapda"></ol></section>
       <section><h2>What used the most</h2><ol class="loads" id="day-loads"></ol></section>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-inverter" hidden>
+    <div class="col">
+      <section id="power-block"><h2>What runs the house</h2><div class="choices" id="power"></div></section>
+      <section id="more-block"><h2>Other settings</h2><div id="more"></div></section>
+      <p class="formerror" id="ctl-msg" role="status"></p>
+    </div>
+    <div class="col">
+      <section><h2>Faults</h2><ol class="timetable" id="faults"></ol></section>
+      <section><h2>Details</h2><dl class="table" id="device"></dl>
+        <details id="readings-block"><summary>All readings</summary><dl class="table" id="readings"></dl></details>
+        <details id="locked-block"><summary>Battery and voltage settings</summary><p class="none">These are shown but can't be changed here, because a wrong value can damage the battery. Ask your installer, or use the buttons on the inverter.</p><dl class="table" id="locked"></dl></details>
+      </section>
     </div>
   </section>
 
@@ -107,6 +125,11 @@
   </form>
 </dialog>
 
+<dialog id="confirm" class="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2><p id="confirm-body"></p>
+  <div class="buttons"><button class="solid" id="confirm-yes"></button><button class="text" id="confirm-no">Keep it as it is</button></div>
+</dialog>
+
 <dialog id="login" class="sheet cobalt">
   <form id="login-form" novalidate>
     <h2>Sign in with your Knox account</h2>
@@ -115,8 +138,21 @@
     <label>Password<input name="password" type="password" autocomplete="current-password" maxlength="200"></label>
     <p class="formerror" id="login-msg" role="alert"></p>
     <div class="buttons"><button type="submit" class="solid" id="login-go">Sign in</button><button type="button" class="text" id="try-demo">Try the demo</button></div>
+    <p>New inverter, not in the Knox app yet? <button type="button" class="text inline" id="to-join">Create an account</button></p>
     <p class="fine">Knox Solar is an independent app. It is not made or endorsed by Knox. Your login goes to this app's server, which checks it with Knox and keeps it encrypted to send you alerts. You can delete it at any time in settings.</p>
     <details id="own-server" hidden><summary>Use my own server</summary><label>Server address<input name="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="knox-solar.vercel.app"></label></details>
+  </form>
+  <form id="join-form" novalidate hidden>
+    <h2>Create a Knox account</h2>
+    <p>For a new inverter that isn't in the Knox app yet. The account works in the Knox app too.</p>
+    <label>Number on the Wi-Fi plug<input name="plug" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="30"><small>Printed under the QR code on the small plug attached to the inverter, often starting with W</small></label>
+    <label>Username<input name="user" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="60"></label>
+    <label>Password<input name="password" type="password" autocomplete="new-password" maxlength="200"><small>At least 8 characters, and not one you use elsewhere</small></label>
+    <label>Password again<input name="again" type="password" autocomplete="new-password" maxlength="200"></label>
+    <label>Email<input name="email" type="email" autocomplete="email" maxlength="120"><small>Optional. Knox keeps it with the account</small></label>
+    <p class="formerror" id="join-msg" role="alert"></p>
+    <div class="buttons"><button type="submit" class="solid" id="join-go">Create account</button><button type="button" class="text" id="to-login">I have an account</button></div>
+    <p class="fine">Knox makes the account. This app is independent of Knox, and its server keeps your login encrypted to send you alerts. You can delete it from here at any time in settings.</p>
   </form>
 </dialog>
 

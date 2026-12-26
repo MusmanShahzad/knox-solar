@@ -6,7 +6,8 @@ An Android app and website for homes with a Knox hybrid inverter.
 
 <p>
   <img src="docs/now.png" width="240" alt="Now: the battery lasts until 10 pm tonight">
-  <img src="docs/wapda.png" width="240" alt="On WAPDA since 9:55 pm, with a red header">
+  <img src="docs/flow.png" width="240" alt="Where the power comes from and goes: sun and battery running the house">
+  <img src="docs/inverter.png" width="240" alt="Inverter: choose Battery first, Solar first or WAPDA first">
   <img src="docs/days.png" width="240" alt="Days: what WAPDA cost in 7 days">
 </p>
 
@@ -15,20 +16,23 @@ An Android app and website for homes with a Knox hybrid inverter.
 ## What it does
 
 - **Tells you what matters first.** "Battery lasts until 10 pm tonight. Use about 350 W less and you can stay off WAPDA."
+- **Draws where your electricity comes from and goes:** sun, WAPDA, battery and house joined by moving pipes, live and for any past day.
+- **Switches the power source:** Battery first, Solar first or WAPDA first, if your inverter allows it.
 - **Shows your battery like a water tank.** The sun fills it, the house drains it, and red stripes mark when WAPDA takes over.
 - **Tells you when to run heavy things,** like the AC, iron or water pump, using the weather forecast for your city.
 - **Shows what WAPDA costs you** and what used the most electricity.
 - **Sends alerts** when WAPDA takes over, the battery is running low, or the inverter is overloaded.
+- **Shows the inverter's faults, settings and every reading.**
 - **Has a home-screen widget** with big pictures: a sun, a battery or an electricity tower, plus the battery percentage.
 
 <img src="docs/widget.png" width="420" alt="The widget on solar, on battery and on WAPDA">
 
 ## Get started
 
-You need a Knox hybrid inverter that already shows up in the Knox app.
+You need a Knox hybrid inverter with its Wi-Fi plug online.
 
 1. **Get the app.** On your Android phone, open [Releases](../../releases) and download the `.apk` file. Open it and allow the install when Android asks. No Android phone? Use the website: **[knox-solar.vercel.app](https://knox-solar.vercel.app)**
-2. **Sign in** with your Knox username and password. Or tap **Try the demo** to look around first.
+2. **Sign in** with your Knox username and password. New inverter without an account? Tap **Create an account** and enter the number printed on its Wi-Fi plug. Or tap **Try the demo** to look around first.
 3. **Tap the settings button** at the top right and enter your panel size, battery size and city. Forecasts start working once these are filled in.
 4. **Turn on alerts:** open **Alerts**, then **Turn on phone alerts**.
 5. **Add the widget:** press and hold your home screen, tap **Widgets**, and choose **Knox Solar**.
@@ -43,7 +47,11 @@ You need a Knox hybrid inverter that already shows up in the Knox app.
 
 **Alerts or the widget stopped?** On Xiaomi, Oppo, Vivo, Infinix and Tecno phones, allow Knox Solar to run in the background in the battery settings.
 
-**Can it switch things on or off?** No. It only reads your inverter.
+**What can it change on my inverter?** Only what runs the house, what charges the battery, and the buzzer and screen light. It always asks first, checks that the inverter took the change, and tells every phone on the account. Battery type, voltages and currents are shown but can't be changed, because a wrong value can ruin a battery. It never changes anything by itself.
+
+**It says my inverter does not allow changes?** Some models and accounts are locked by Knox or the installer. Use the buttons on the inverter.
+
+**Can I create an account if my inverter is already in the Knox app?** No, each Wi-Fi plug belongs to one Knox account. Sign in with that one. If your installer made it, ask them for the login.
 
 **How exact are the numbers?** Forecasts are estimates that get better over a few days. WAPDA use doesn't include WAPDA charging the battery. Appliance names are guesses.
 
@@ -99,6 +107,8 @@ TypeScript with no framework. `npm test` runs the tests.
 |---|---|
 | `src/accounts.ts`, `vault.ts`, `store.ts` | Sign-in, encryption, storage, background checks |
 | `src/transport.ts`, `inverter.ts` | Talking to the Knox/ShineMonitor service |
+| `src/controls.ts` | Which inverter settings may be changed, and what they mean |
+| `src/flow.ts` | Where power comes from and goes |
 | `src/planner.ts`, `appliances.ts`, `voice.ts` | Forecast, load detection, wording |
 | `src/app.ts` | HTTP API |
 | `public/` | The app's screens |
@@ -106,6 +116,6 @@ TypeScript with no framework. `npm test` runs the tests.
 
 ## Credits
 
-How to talk to the Knox service was learned from [knoxhybrid-monitor](https://github.com/BrAtUkA/knoxhybrid-monitor) (MIT). Weather by [Open-Meteo](https://open-meteo.com). Typeface: Anek Latin by Ek Type (SIL Open Font License).
+How to talk to the Knox service was learned from [knoxhybrid-monitor](https://github.com/BrAtUkA/knoxhybrid-monitor) (MIT), the [ShineMonitor API documentation](https://api.shinemonitor.com/en/chapter1/quickstart.html) and [ha-dessmonitor](https://github.com/andreas-glaser/ha-dessmonitor) (MIT). Weather by [Open-Meteo](https://open-meteo.com). Typeface: Anek Latin by Ek Type (SIL Open Font License).
 
 [MIT License](LICENSE)

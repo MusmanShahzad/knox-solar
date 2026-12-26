@@ -15,7 +15,7 @@ writeFileSync('cloud/package.json', JSON.stringify({ name: 'knox-solar', private
 const csp = /CSP = "([^"]+)"/.exec(readFileSync('src/app.ts', 'utf8'))[1];
 writeFileSync('cloud/vercel.json', JSON.stringify({
   $schema: 'https://openapi.vercel.sh/vercel.json', framework: null, buildCommand: '', outputDirectory: 'public', regions: ['bom1'],
-  functions: { 'api/index.js': { maxDuration: 60 }, 'api/tick.js': { maxDuration: 300, experimentalTriggers: [{ type: 'schedule/v1beta' }] } },
+  functions: { 'api/index.js': { maxDuration: 120 }, 'api/tick.js': { maxDuration: 300, experimentalTriggers: [{ type: 'schedule/v1beta' }] } },
   rewrites: [{ source: '/api/:path*', destination: '/api/index' }],
   schedules: { 'check-inverter': { schedule: '*/15 * * * *', function: 'api/tick' } },
   headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: csp }, { key: 'X-Content-Type-Options', value: 'nosniff' }, { key: 'Referrer-Policy', value: 'no-referrer' }] }],

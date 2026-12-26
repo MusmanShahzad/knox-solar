@@ -24,15 +24,22 @@ const firebase: FirebaseSetup = { problem: null, client: { apiKey: 'AIza', appId
 async function boot(o: { maxUsers?: number; assistant?: Assistant } = {}) {
   let ms = Date.UTC(2026, 11, 17, 10, 20); // 15:20 in Karachi
   const people: Record<string, string> = { ali: 'pw-ali', sara: 'pw-sara', omar: 'pw-omar' };
+  const homes = new Map<string, MockTransport>(), hashes: Record<string, string> = {}, empty = new Set<string>(), ctrl: { fail?: string; ignore?: boolean } = {};
   const asked: string[] = [], broken = new Set<string>(), raw: LocalStore = new LocalStore(null, () => ms), writes = new Map<string, string>();
   const store = new Proxy(raw, { get(t, k) { if (k === 'write') return async (key: string, v: string, ttl: number) => { writes.set(key, v); assert.ok(ttl > 0 && ttl <= KEEP_S, 'everything expires'); return t.write(key, v, ttl); }; const v = (t as any)[k]; return typeof v === 'function' ? v.bind(t) : v; } });
   const now = () => nowNaive(new Date(ms), 'Asia/Karachi');
   const accounts = new Accounts({
-    store, secret: SECRET, firebase, maxUsers: o.maxUsers ?? 10, nowMs: () => ms, weather: new MockWeather(new MockWorld(now)),
-    transport: (user, pass) => { const t = new MockTransport(now); return { call: async (a, p) => {
+    store, secret: SECRET, firebase, maxUsers: o.maxUsers ?? 10, settleMs: 0, nowMs: () => ms, weather: new MockWeather(new MockWorld(now)),
+    transport: (user, pass) => { const t = homes.get(user) ?? new MockTransport(now); homes.set(user, t); return { register: async (pn: string) => {
+      if (people[user]) throw new ApiError('Sign-up failed: ERR_USR_EXISTED');
+      if (pn !== 'W0099999999999') throw new ApiError(pn === 'W0000000000001' ? 'Sign-up failed: ERR_PN_REGISTER' : 'Sign-up failed: ERR_INVALID_PN');
+      hashes[user] = pass;
+    }, call: async (a, p) => {
       asked.push(`${user} ${a}`);
       if (broken.has(user)) throw new ApiError('queryPlants: network error to http://secret-internal/?sign=abc');
-      if (sha1(people[user.toLowerCase()] ?? '?') !== pass) throw new LoginRefused('Login failed: ERR_PASSWORD');
+      if (a === 'ctrlDevice') { if (ctrl.fail) throw new ApiError(ctrl.fail); if (ctrl.ignore) return { status: 0 }; }
+      if (empty.has(user) && a === 'queryCollectors') return { collector: [] };
+      if ((hashes[user] ?? sha1(people[user.toLowerCase()] ?? '?')) !== pass) throw new LoginRefused('Login failed: ERR_PASSWORD');
       const r = await t.call(a, p);
       if (a === 'queryPlants') r.plant[0].name = `${user}'s home`;
       return r;
@@ -48,13 +55,13 @@ async function boot(o: { maxUsers?: number; assistant?: Assistant } = {}) {
     return { status: r.status, headers: r.headers, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })() as any };
   };
   const login = async (user: string, password = people[user]) => (await call('POST /api/login', '', { user, password, zone: 'Asia/Karachi' }, { 'x-real-ip': `10.0.0.${user.length}` })).json.token as string;
-  return { call, login, accounts, people, asked, broken, writes, store: raw, base, advance: (s2: number) => { ms += s2 * 1000; }, close: () => new Promise((r) => s.close(r)) };
+  return { ctrl, empty, call, login, accounts, people, asked, broken, writes, store: raw, base, advance: (s2: number) => { ms += s2 * 1000; }, close: () => new Promise((r) => s.close(r)) };
 }
 
 test('nothing is served without signing in', async () => {
   const a = await boot();
   try {
-    for (const p of ['GET /api/plan', 'GET /api/now', 'GET /api/settings', 'PUT /api/settings', 'GET /api/alerts', 'GET /api/push', 'POST /api/push/register', 'POST /api/ask', 'DELETE /api/account', 'POST /api/logout', 'GET /api/anything'])
+    for (const p of ['GET /api/plan', 'GET /api/now', 'GET /api/settings', 'PUT /api/settings', 'GET /api/alerts', 'GET /api/inverter', 'GET /api/control?id=bse_output_source_priority', 'PUT /api/control', 'GET /api/day?date=2026-12-10', 'GET /api/push', 'POST /api/push/register', 'POST /api/ask', 'DELETE /api/account', 'POST /api/logout', 'GET /api/anything'])
       for (const t of ['', 'x', 'A'.repeat(43), 'x-dashboard-key']) assert.equal((await a.call(p, t)).status, 401, `${p} with "${t}"`);
     assert.deepEqual((await a.call('GET /api/health')).json, { ok: true, app: 'knox-solar', ai: false });
   } finally { await a.close(); }
@@ -192,7 +199,7 @@ test('the demo can look but not touch', async () => {
   try {
     const p = await a.call('GET /api/plan', 'demo');
     assert.equal(p.status, 200); assert.equal(p.json.demo, true); assert.match(p.json.plantName, /simulated/);
-    for (const x of ['PUT /api/settings', 'POST /api/push/register', 'POST /api/ask', 'DELETE /api/account']) assert.equal((await a.call(x, 'demo', {})).status, 403);
+    for (const x of ['PUT /api/control', 'PUT /api/settings', 'POST /api/push/register', 'POST /api/ask', 'DELETE /api/account']) assert.equal((await a.call(x, 'demo', {})).status, 403);
     assert.equal(a.writes.size, 0);
   } finally { await a.close(); }
 });
@@ -211,6 +218,58 @@ test('widget, questions, web pages and browser rules', async () => {
     const pre = await a.call('OPTIONS /api/plan', '', undefined, { Origin: 'http://localhost' });
     assert.equal(pre.status, 204); assert.match(pre.headers.get('access-control-allow-headers')!, /authorization/);
     assert.equal((await a.call('GET /api/plan', t, undefined, { Origin: 'https://evil.example' })).headers.get('access-control-allow-origin'), null);
+  } finally { await a.close(); }
+});
+
+test('switching the power source: confirmed, announced to the phones, and guarded', async () => {
+  const a = await boot(), id = 'bse_output_source_priority';
+  try {
+    const [t, sara] = [await a.login('ali'), await a.login('sara')];
+    const inv = (await a.call('GET /api/inverter', t)).json;
+    assert.equal(inv.device.online, true); assert.ok(inv.readings.length > 8); assert.equal(inv.faults[0].text, 'Battery low');
+    assert.deepEqual(inv.controls.filter((c: any) => c.kind).map((c: any) => c.kind), ['power', 'charge', 'comfort']);
+    assert.equal((await a.call(`GET /api/control?id=${id}`, t)).json.value, '12338');
+    assert.deepEqual((await a.call('PUT /api/control', t, { id, value: '12336' })).json, { value: '12336', confirmed: true });
+    assert.match((await a.call('GET /api/alerts', t)).json.alerts[0].text, /Set to Utility first/);
+    assert.equal((await a.call(`GET /api/control?id=${id}`, sara)).json.value, '12338', 'the other house is untouched');
+    for (const b of [{ id: 'bat_charging_bulk_voltage', value: '30' }, { id: 'bat_type', value: '0' }, { id, value: '1' }, { id: 'shutdown', value: '1' }, {}]) assert.equal((await a.call('PUT /api/control', t, b)).status, 403);
+    a.ctrl.ignore = true;
+    const no = await a.call('PUT /api/control', t, { id, value: '12338' });
+    assert.equal(no.status, 409); assert.match(no.json.error, /still set to Utility first/);
+    a.ctrl.fail = 'ctrlDevice: ERR_NO_PERMISSION';
+    assert.match((await a.call('PUT /api/control', t, { id, value: '12338' })).json.error, /does not let this account/);
+    const many = []; for (let i = 0; i < 12; i++) many.push((await a.call('PUT /api/control', t, { id, value: '12338' })).status);
+    assert.equal(many.at(-1), 429);
+  } finally { await a.close(); }
+});
+
+test('sign-up makes an account and signs in, and explains every refusal', async () => {
+  const a = await boot(), ok = { user: 'ammi', password: 'long-enough', plug: 'w00 9999-9999999', email: '', zone: 'Asia/Karachi' };
+  try {
+    const go = (o: object) => a.call('POST /api/signup', '', { ...ok, ...o });
+    for (const [o, status, re] of [[{ user: 'a b' }, 400, /username/], [{ password: 'short' }, 400, /8 characters/], [{ plug: '123' }, 400, /Wi-Fi plug/], [{ email: 'x' }, 400, /email/],
+      [{ user: 'sara' }, 422, /taken/], [{ plug: 'W0000000000001' }, 422, /already has a Knox account/], [{ plug: 'W0000000000002' }, 422, /does not know/]] as Array<[object, number, RegExp]>) {
+      const r = await go(o); assert.equal(r.status, status); assert.match(r.json.error, re);
+    }
+    a.empty.add('ammi');
+    const t = (await go({})).json.token;
+    const p = await a.call('GET /api/plan', t);
+    assert.equal(p.status, 409); assert.match(p.json.error, /no readings from your inverter yet/);
+    a.empty.clear();
+    assert.equal((await a.call('GET /api/plan', t)).json.plantName, "ammi's home");
+    assert.ok(!JSON.stringify([...a.writes]).includes('ammi'));
+    const many = []; for (let i = 0; i < 6; i++) many.push((await go({ user: 'sara' })).status);
+    assert.equal(many.at(-1), 429);
+  } finally { await a.close(); }
+});
+
+test('any past day can be opened', async () => {
+  const a = await boot();
+  try {
+    const t = await a.login('ali'), d = (await a.call('GET /api/day?date=2026-11-02', t)).json;
+    assert.equal(d.date, '2026-11-02'); assert.ok(d.loadKwh > 3 && d.hours.length === 24);
+    assert.ok(Math.abs(d.flow.sunToHouse + d.flow.batteryToHouse + d.flow.wapdaToHouse - d.loadKwh) < 0.1, 'paths into the house add up to what it used');
+    for (const x of ['2027-01-01', 'junk', '']) assert.equal((await a.call(`GET /api/day?date=${x}`, t)).status, 400);
   } finally { await a.close(); }
 });
 

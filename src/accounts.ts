@@ -1,5 +1,6 @@
 /** Accounts: sign in with a Knox login, keep each user's data apart, and check everyone's inverter on a schedule. */
 import { createHash } from 'node:crypto';
+import { explainRefusal } from './controls.js';
 import { AlertCenter, AlertEvent } from './alerts.js';
 import { InverterClient } from './inverter.js';
 import { MockTransport, MockWeather } from './mock.js';
@@ -30,7 +31,9 @@ export class HttpError extends Error { constructor(public readonly status: numbe
 
 export interface AccountOptions {
   store: Store; secret: string; firebase: FirebaseSetup; maxUsers: number;
-  transport?: (user: string, passwordSha1: string) => Transport;
+  transport?: (user: string, passwordSha1: string) => Transport & { register?: (pn: string, email?: string) => Promise<void> };
+  /** Between sending a change and asking the inverter whether it took it. */
+  settleMs?: number;
   weather?: WeatherProvider; nowMs?: () => number;
 }
 
@@ -48,7 +51,7 @@ export class Accounts {
 
   private key(id: string, part: string) { return `u:${id}:${part}`; }
   private async save(id: string, part: typeof PARTS[number], v: unknown) { const k = this.key(id, part); await this.o.store.write(k, this.vault.seal(k, v), KEEP_S); }
-  private connect(l: Login): Transport {
+  private connect(l: Login) {
     return this.o.transport?.(l.user, l.pass) ?? new HttpTransport({ user: l.user, passwordSha1: l.pass, companyKey: KNOX.companyKey, appId: KNOX.appId });
   }
 
@@ -72,14 +75,51 @@ export class Accounts {
       if (e instanceof ApiError && /NO_RECORD|NOT_FOUND_PLANT/i.test(e.message)) throw new HttpError(422, 'This Knox account has no inverter yet. Add it in the Knox app first.');
       throw new HttpError(502, 'Knox is not answering right now. Try again in a few minutes.');
     }
+    await this.room(id);
+    return this.admit(id, login);
+  }
+
+  private async room(id: string): Promise<void> {
     const [known] = await this.o.store.read([this.key(id, 'login')]);
     if (!known && (await this.o.store.members('users')).length >= this.o.maxUsers) throw new HttpError(503, 'This server is full. You can run your own copy: see the project page.');
+  }
+
+  private async admit(id: string, login: Login): Promise<string> {
     await this.save(id, 'login', login);
     await this.o.store.addMember('users', id);
     this.live.delete(id);
     const token = Vault.token();
     await this.o.store.write(`s:${this.vault.id('session', token)}`, id, KEEP_S);
     return token;
+  }
+
+  /** Creates a Knox account with the number on the inverter's Wi-Fi plug, then signs in. */
+  async signUp(b: Record<string, unknown>, address: string): Promise<string> {
+    const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    const user = str(b.user), password = typeof b.password === 'string' ? b.password : '', pn = str(b.plug).toUpperCase().replace(/[\s-]/g, ''), email = str(b.email);
+    if (!/^[\w.@-]{4,60}$/.test(user)) throw new HttpError(400, 'Choose a username of 4 or more letters and numbers, without spaces.');
+    if (password.length < 8 || password.length > 200) throw new HttpError(400, 'Choose a password of at least 8 characters.');
+    if (!/^[A-Z0-9]{10,24}$/.test(pn)) throw new HttpError(400, 'Enter the number printed on the Wi-Fi plug. It usually has 14 letters and numbers.');
+    if (email && !/^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new HttpError(400, 'That email address is not right.');
+    if ((await this.o.store.count(`join:${this.vault.id('address', address)}`, 3600)) > 8) throw new HttpError(429, 'Too many tries. Wait an hour and try again.');
+    const id = this.vault.id('user', user.toLowerCase());
+    await this.room(id);
+    const login: Login = { user, pass: createHash('sha1').update(password).digest('hex'), zone: validZone(b.zone) }, t = this.connect(login);
+    if (!t.register) throw new HttpError(501, 'New accounts cannot be made here. Use the Knox app.');
+    try { await t.register(pn, email || undefined); } catch (e) {
+      const m = e instanceof ApiError ? e.message : '';
+      const say = ([
+        [/USR_EXISTED|USR_NAME_DUPLICATE/, 'That username is taken. Choose another.'],
+        [/PN_REGISTER|COLLECTOR_EXISTED/, 'This inverter already has a Knox account. Sign in with it, or ask your installer for the login.'],
+        [/INVALID_PN|NOT_FOUND_COLLECTOR|OTHER_VCODE/, 'Knox does not know that Wi-Fi plug number. Check it and try again.'],
+        [/USRNAME_FORMAT/, 'Knox does not allow that username. Use only letters and numbers.'],
+        [/EMAIL_FORMAT/, 'That email address is not right.'],
+        [/PASSWORD/, 'Knox does not allow that password. Try letters and numbers only.'],
+      ] as Array<[RegExp, string]>).find(([re]) => re.test(m));
+      if (say) throw new HttpError(422, say[1]);
+      throw new HttpError(502, 'Knox did not answer. The account may still have been made: try signing in before trying again.');
+    }
+    return this.admit(id, login);
   }
 
   async signOut(token: string): Promise<void> { await this.o.store.remove(`s:${this.vault.id('session', token)}`); }
@@ -136,6 +176,31 @@ export class Accounts {
     await this.save(u.id, 'settings', s);
     u.settings = s; u.plans.invalidate();
     return s;
+  }
+
+  /** Changes one inverter setting, checks that it took, and tells every phone on the account. */
+  async setControl(u: User, id: unknown, value: unknown): Promise<{ value: string | null; confirmed: boolean }> {
+    const c = (await u.inverter.controls()).find((x) => x.id === id), o = c?.options.find((x) => x.value === value);
+    if (!c || !c.kind || !o) throw new HttpError(403, 'That setting cannot be changed from here.');
+    if ((await this.o.store.count(`ctrl:${u.id}`, 3600)) > 12) throw new HttpError(429, 'That is a lot of changes. Wait an hour and try again.');
+    let took: true | null = null;
+    try { took = await u.inverter.writeControl(c, o.value); } catch (e) {
+      if (e instanceof LoginRefused) throw e;
+      const why = explainRefusal(e);
+      if (why) throw new HttpError(409, why);
+      if (/refused/.test(e instanceof Error ? e.message : '')) throw new HttpError(409, 'The inverter did not accept the change.');
+      // No answer: the change may have arrived anyway, so ask the inverter below.
+    }
+    await new Promise((r) => setTimeout(r, this.o.settleMs ?? 3000));
+    const now = await u.inverter.readControl(c, true);
+    if (now !== null && now !== o.value) throw new HttpError(409, `The inverter is still set to ${c.options.find((x) => x.value === now)?.label ?? now}. Try again in a minute.`);
+    const confirmed = now === o.value || took === true;
+    if (confirmed) {
+      await u.alerts.emit('info', `${c.name} changed`, `Set to ${o.label} from the app.`, 'control', u.now());
+      await this.save(u.id, 'alerts', u.alerts.export());
+      u.plans.invalidate();
+    }
+    return { value: confirmed ? o.value : null, confirmed };
   }
 
   /** A phone hears from one account only: signing in as someone else moves it. */
