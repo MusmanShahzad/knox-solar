@@ -34,7 +34,7 @@ const FILLED = ['use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', '
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
-  $('day-chart').hidden = $('day-readout').hidden = true;
+  $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = $('day-legend').hidden = true;
   $('day-wapda').innerHTML = skRows(2); $('day-loads').innerHTML = skRows(2);
 }
 function skeletons() {
@@ -99,7 +99,7 @@ function header() {
   $('plant').textContent = plan?.plantName || 'Knox Solar';
   $('age').textContent = !l ? 'Refresh' : l.ageMin <= 1 ? 'Just now' : l.ageMin < 90 ? `${l.ageMin} min ago` : `${Math.round(l.ageMin / 60)} h ago`;
   const show = tab === 'now' && !!plan?.forecast.hours.length;
-  $('forecast').hidden = $('forecast-readout').hidden = !show;
+  $('forecast').hidden = $('forecast-readout').hidden = $('forecast-head').hidden = $('forecast-key').hidden = !show;
 }
 
 // Now
@@ -110,11 +110,11 @@ function renderNow() {
     return `${d === 'Today' ? '' : `${d} `}${clock(h.hour)}: battery ${Math.round(h.socPct)}%, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.gridW >= 50 ? `, WAPDA ${watts(h.gridW)}` : ''}`;
   };
   if (tab === 'now' && hrs.length) {
-    tank($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'short' }) })), {
+    tank($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, src: h.pvW >= h.loadW ? 'sun' : 'batt', midnight: dateFmt(h.time, { weekday: 'short' }) })), {
       startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, describe: say, fill: !filled, onHour: (i) => { $('forecast-readout').textContent = nb(say(i)); },
     });
     filled = true;
-    if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Slide along the chart to see any hour.';
+    if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Touch the chart and slide to read any hour.';
   }
 
   $('use-block').hidden = !l?.flow;
@@ -178,11 +178,11 @@ function renderDays() {
   $('day-facts').innerHTML = has ? nb(`The house used <b>${d.loadKwh.toFixed(1)} kWh</b>. The panels made ${d.solarKwh.toFixed(1)} kWh and WAPDA supplied <b>${d.gridKwh < 0.05 ? 'nothing' : `${d.gridKwh.toFixed(1)} kWh${cost(d.gridKwh)}`}</b>.`) : 'The inverter sent no readings this day.';
   $('day-flow').hidden = !has || !d.flow;
   if (has && d.flow) flowPicture($('day-flow'), d.flow, { battPct: null, format: (v) => `${v.toFixed(1)} kWh`, live: false, label: flowWords(d.flow, false) });
-  $('day-chart').hidden = $('day-readout').hidden = !has;
+  $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = $('day-legend').hidden = !has;
   if (has && tab === 'days') {
     const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
-    tank($('day-chart'), d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, battPct: h.battPct, wapda: h.wapdaMin / 60 })), { floorPct: plan.settings.batteryFloorPct, describe: say, onHour: (i) => { $('day-readout').textContent = nb(say(i)); } });
-    if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Slide along the chart to see any hour.';
+    tank($('day-chart'), d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, battPct: h.battPct, wapda: h.wapdaMin / 60, src: !h.samples ? null : h.pvW >= h.loadW ? 'sun' : 'batt' })), { floorPct: plan.settings.batteryFloorPct, describe: say, onHour: (i) => { $('day-readout').textContent = nb(say(i)); } });
+    if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Touch the chart and slide to read any hour.';
   }
   $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'It did not run at all.' : 'No readings.'}</li>`;
   $('day-loads').innerHTML = d.loads.length ? d.loads.map((e) => `<li><h3>${esc(guessName(e.guess))}</h3><span class="kwh">${e.kwh.toFixed(1)} kWh</span><p>${nb(`${watts(e.watts)} from ${hm(e.start)} ${e.ongoing ? 'and still running' : `to ${hm(e.end)}`}`)}. ${e.onGridPct >= 95 ? 'All on WAPDA.' : e.onGridPct >= 5 ? `${e.onGridPct}% on WAPDA.` : 'No WAPDA.'}</p></li>`).join('') + '<li class="none" style="display:block">Names are guesses from the size and length of each load.</li>' : `<li class="none" style="display:block">${has ? 'No big loads.' : 'No readings.'}</li>`;
