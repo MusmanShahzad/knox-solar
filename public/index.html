@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1B3A8C">
+<title>Knox Solar</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="anek-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-state="waiting">
+<header class="hero" id="hero">
+  <div class="wrap">
+    <div class="topline">
+      <span class="plant" id="plant">Knox Solar</span>
+      <button class="quiet" id="refresh" aria-label="Refresh now"><span id="age">Connecting</span></button>
+      <button class="quiet square" id="open-settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+    </div>
+    <div aria-live="polite">
+      <h1 id="title">Opening Knox Solar</h1>
+      <p class="lede" id="lede"></p>
+    </div>
+    <button class="onhero" id="hero-action" hidden></button>
+  </div>
+  <div class="tank" id="forecast" data-for="now" hidden></div>
+  <p class="wrap readout" id="forecast-readout" data-for="now" hidden></p>
+</header>
+
+<nav class="tabs" id="tabs" aria-label="Sections">
+  <button data-tab="now" aria-current="page">Now</button>
+  <button data-tab="days">Days</button>
+  <button data-tab="alerts">Alerts<i id="alert-dot" hidden><span class="sr">, new</span></i></button>
+  <button data-tab="ask" id="ask-tab" hidden>Ask</button>
+</nav>
+
+<main class="wrap">
+  <section class="tab" id="tab-now">
+    <div class="col">
+      <section id="use"></section>
+      <section id="todo-block"><h2>What to do</h2><ol class="timetable" id="todo"></ol></section>
+    </div>
+    <section class="col" id="sun-block"><h2>Sun ahead</h2><div id="sun"></div></section>
+  </section>
+
+  <section class="tab" id="tab-days" hidden>
+    <div class="col">
+      <div class="week" id="week" role="group" aria-label="Choose a day"></div>
+      <h2 id="day-title"></h2>
+      <p class="facts" id="day-facts"></p>
+      <div class="tank" id="day-chart"></div>
+      <p class="readout" id="day-readout"></p>
+    </div>
+    <div class="col">
+      <section><h2>When WAPDA ran</h2><ol class="timetable" id="day-wapda"></ol></section>
+      <section><h2>What used the most</h2><ol class="loads" id="day-loads"></ol></section>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-alerts" hidden>
+    <section class="col push" id="push"></section>
+    <div class="col" id="alerts"></div>
+  </section>
+
+  <section class="tab" id="tab-ask" hidden>
+    <div class="col chat">
+      <div class="suggest" id="suggest"></div>
+      <div id="msgs" aria-live="polite"></div>
+      <form id="ask-form" autocomplete="off">
+        <input id="ask-input" type="text" maxlength="500" placeholder="Type a question" aria-label="Your question" dir="auto">
+        <button class="solid" id="ask-send">Ask</button>
+      </form>
+    </div>
+  </section>
+</main>
+
+<dialog id="settings" class="sheet">
+  <form id="settings-form" novalidate>
+    <h2>Settings</h2>
+    <fieldset>
+      <legend>Your system</legend>
+      <label>Solar panels, kW<input name="panelKw" type="number" step="any" min="0" inputmode="decimal"><small>All panels together. 8 panels of 550 W is 4.4</small></label>
+      <label>Battery, kWh<input name="batteryKwh" type="number" step="any" min="0" inputmode="decimal"><small>Volts × Ah ÷ 1000. A 24 V, 200 Ah bank is 4.8</small></label>
+      <label>Inverter, kW<input name="inverterKw" type="number" step="any" min="0" inputmode="decimal"></label>
+      <label>City<input name="city" type="text" maxlength="80" autocomplete="off"><small>For the weather forecast</small></label>
+      <label>WAPDA price, Rs per unit<input name="tariffPerKwh" type="number" step="any" min="0" inputmode="decimal"><small>From your bill. Leave at 0 to hide rupees</small></label>
+    </fieldset>
+    <details>
+      <summary>Fine-tuning</summary>
+      <fieldset>
+        <label>Battery reserve, %<input name="batteryFloorPct" type="number" min="0" max="90" inputmode="numeric"><small>The level where your inverter switches to WAPDA</small></label>
+        <label>Overload warning, % of inverter<input name="overloadPct" type="number" min="30" max="100" inputmode="numeric"></label>
+        <label>Panel efficiency, %<input name="performanceRatioPct" type="number" min="30" max="100" inputmode="numeric"><small>75 suits most roofs. The forecast also corrects itself</small></label>
+        <label>Latitude<input name="latitude" type="number" step="any" inputmode="decimal"><small>Optional, used instead of the city</small></label>
+        <label>Longitude<input name="longitude" type="number" step="any" inputmode="decimal"></label>
+      </fieldset>
+    </details>
+    <p class="formerror" id="settings-msg" role="alert"></p>
+    <div class="buttons"><button type="submit" class="solid">Save changes</button><button type="button" class="text" id="settings-cancel">Cancel</button></div>
+    <section class="account" id="account-row">
+      <h3>Your account</h3>
+      <p>Your Knox login and readings are stored encrypted so the server can watch your inverter and send alerts. They are removed after 90 days without use.</p>
+      <div class="buttons"><button type="button" class="text" id="sign-out">Sign out</button><button type="button" class="text danger" id="delete-account">Delete my data</button></div>
+    </section>
+    <section class="account" id="demo-row" hidden><h3>This is the demo</h3><p>The house and its readings are made up.</p><div class="buttons"><button type="button" class="text" id="leave-demo">Sign in with Knox</button></div></section>
+  </form>
+</dialog>
+
+<dialog id="login" class="sheet cobalt">
+  <form id="login-form" novalidate>
+    <h2>Sign in with your Knox account</h2>
+    <p>Use the same username and password as in the Knox inverter app.</p>
+    <label>Username<input name="user" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="120"></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" maxlength="200"></label>
+    <p class="formerror" id="login-msg" role="alert"></p>
+    <div class="buttons"><button type="submit" class="solid" id="login-go">Sign in</button><button type="button" class="text" id="try-demo">Try the demo</button></div>
+    <p class="fine">Knox Solar is an independent app. It is not made or endorsed by Knox. Your login goes to this app's server, which checks it with Knox and keeps it encrypted to send you alerts. You can delete it at any time in settings.</p>
+    <details id="own-server" hidden><summary>Use my own server</summary><label>Server address<input name="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="knox-solar.vercel.app"></label></details>
+  </form>
+</dialog>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "appId": "com.knoxsolar.app",
+  "appName": "Knox Solar",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http"
+  },
+  "android": {
+    "backgroundColor": "#1B3A8C"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "css"
+    }
+  }
+}

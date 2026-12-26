@@ -1,0 +1,16 @@
+# Security
+
+Found a problem? Please report it privately with **Security > Report a vulnerability** on this repository, not in a public issue.
+
+## How accounts are protected
+
+- The password is sent over HTTPS to the server, checked with Knox, and not kept. The server keeps its SHA-1 hash, because Knox's own system signs requests with that hash. **Treat the hash as equal to the password**: that is why it is encrypted.
+- Everything stored about a user (login, settings, phones, alerts) is encrypted with AES-256-GCM. The key, `APP_SECRET`, is kept outside the database. Usernames, sessions and phones appear in the database only as keyed hashes.
+- The phone keeps a random session token, never the password. Android backups of the app are turned off.
+- Sign-in is limited to 8 tries per account and 20 per address every 15 minutes.
+- If Knox rejects a stored login, the server stops using it.
+- Data is deleted when the user asks, and by itself after 90 days without use.
+
+## What this cannot protect against
+
+Whoever runs a server, or gets both its database and its `APP_SECRET`, can use the logins stored there. Only sign in to a server whose owner you trust, or run your own. Use a Knox password you don't use anywhere else.

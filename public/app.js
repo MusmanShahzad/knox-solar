@@ -1,0 +1,386 @@
+// Knox Solar. The same page runs in a browser and inside the Android app. All outside text goes through esc().
+import { clock, tank, watts } from './chart.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rs = (v) => `Rs ${Math.round(v).toLocaleString('en-PK')}`;
+// Keep a number and its unit on one line.
+const nb = (s) => String(s).replace(/(\d) (kWh|kW|W|am|pm|min)\b/g, '$1\u00a0$2').replace(/Rs (\d)/g, 'Rs\u00a0$1');
+const hm = (s) => { const [h, m] = s.split(':').map(Number); return clock(h % 24, m); };
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage full or blocked */ } },
+};
+const cap = window.Capacitor;
+const isApp = !!cap?.isNativePlatform?.();
+const Push = isApp ? cap.Plugins?.Push : null;
+// Hands the address and key to the home-screen widget, and makes it redraw.
+const feedWidget = () => { if (isApp && session) cap.Plugins?.Widget?.connect({ url: BASE, token: session })?.catch?.(() => {}); };
+
+// The public server. People who run their own copy can choose it on the sign-in screen.
+const HOME = 'https://knox-solar.vercel.app';
+let BASE = isApp ? (store.get('server') || HOME) : '';
+let session = store.get('session') || '';
+for (const old of ['dashboardKey', 'serverUrl', 'lastPlan', 'plan2']) store.set(old, null); // from earlier versions
+let plan = null, health = {}, alerts = [], push = { server: null, phone: null, error: '' };
+let tab = 'now', dayIndex = null, trouble = null, loading = false, started = false, chat = [], filled = false;
+
+// Talking to the server
+class SignedOut extends Error {}
+class Unreachable extends Error {}
+async function api(path, { method = 'GET', body, timeout = 25000 } = {}) {
+  let res;
+  try {
+    res = await fetch(BASE + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: session ? { Authorization: `Bearer ${session}` } : {}, signal: AbortSignal.timeout(timeout) });
+  } catch { throw new Unreachable("Can't reach the planner."); }
+  const out = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new SignedOut(out.error);
+  if (!res.ok) throw new Error(out.error || `The planner answered with error ${res.status}.`);
+  return out;
+}
+
+// Dates, relative to the planner's clock rather than the phone's
+const noon = (d) => new Date(`${d.slice(0, 10)}T12:00:00Z`);
+const daysFrom = (d) => Math.round((noon(d) - noon(plan.generatedAt)) / 864e5);
+const dateFmt = (d, o) => noon(d).toLocaleDateString('en-GB', { timeZone: 'UTC', ...o });
+function dayName(d) {
+  const n = daysFrom(d);
+  return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : dateFmt(d, { weekday: 'long' });
+}
+
+// Header: one sentence that answers the question for the section you are in
+function header() {
+  let h, action = null, state = plan?.hero.state ?? 'waiting';
+  if (tab === 'days' && plan) h = daysHeadline();
+  else if (tab === 'alerts') h = alertsHeadline();
+  else if (tab === 'ask') h = { title: 'Ask about your solar', body: 'Claude answers from your own readings and forecast.' };
+  else if (plan) h = plan.hero;
+  else h = { title: 'Reading your inverter', body: '' };
+
+  if (trouble) {
+    state = 'stale';
+    if (tab === 'now' || !plan) h = trouble;
+  } else if (tab === 'now' && plan?.needsSetup.length) {
+    h = { title: plan.hero.title, body: 'Add your panel and battery size to see how long the battery will last.' };
+    action = ['Add your system', openSettings];
+  } else if (tab === 'now' && plan?.weatherError) {
+    h = { title: plan.hero.title, body: `${plan.hero.body} There is no forecast: ${plan.weatherError}` };
+    action = ['Open settings', openSettings];
+  }
+  document.body.dataset.state = state;
+  document.body.dataset.tab = tab;
+  for (const [id, text] of [['title', nb(h.title)], ['lede', nb(h.body)]]) if ($(id).textContent !== text) $(id).textContent = text;
+  $('hero-action').hidden = !action;
+  if (action) { $('hero-action').textContent = action[0]; $('hero-action').onclick = action[1]; }
+
+  const l = plan?.latest;
+  $('plant').textContent = plan?.plantName || 'Knox Solar';
+  $('age').textContent = !l ? 'Refresh' : l.ageMin <= 1 ? 'Just now' : l.ageMin < 90 ? `${l.ageMin} min ago` : `${Math.round(l.ageMin / 60)} h ago`;
+  const show = tab === 'now' && !!plan?.forecast.hours.length;
+  $('forecast').hidden = $('forecast-readout').hidden = !show;
+}
+
+// Now
+function renderNow() {
+  const hrs = plan.forecast.hours, l = plan.latest;
+  const say = (i) => {
+    const h = hrs[i], d = dayName(h.time);
+    return `${d === 'Today' ? '' : `${d} `}${clock(h.hour)}: battery ${Math.round(h.socPct)}%, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.gridW >= 50 ? `, WAPDA ${watts(h.gridW)}` : ''}`;
+  };
+  if (tab === 'now' && hrs.length) {
+    tank($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'short' }) })), {
+      startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, describe: say, fill: !filled, onHour: (i) => { $('forecast-readout').textContent = nb(say(i)); },
+    });
+    filled = true;
+    if (!$('forecast').dataset.picked) $('forecast-readout').textContent = 'Slide along the chart to see any hour.';
+  }
+
+  if (l) {
+    const sun = Math.min(l.pvW, l.loadW), spare = Math.max(0, l.pvW - l.loadW);
+    let parts;
+    if (!l.onBattery) parts = [['wapda', 'WAPDA', l.loadW]];
+    else if (spare > 0) parts = [['house', 'House', l.loadW], (l.battPct ?? 0) >= 99 ? ['unused', 'Going unused', spare] : ['batt', 'Into the battery', spare]];
+    else parts = [['sun', 'Sun', sun], ['batt', 'Battery', l.loadW - sun]];
+    parts = parts.filter((p) => p[2] > 0);
+    $('use').innerHTML = `<h2>${l.onBattery && spare > 0 ? `The sun is giving ${watts(l.pvW)}` : `The house is using ${watts(l.loadW)}`}</h2>
+      <div class="split" aria-hidden="true">${parts.map(([k, , w]) => `<i class="k-${k}" style="flex-grow:${Math.max(1, Math.round(w))}"></i>`).join('')}</div>
+      <ul class="keys">${parts.map(([k, name, w]) => `<li><i class="k-${k}"></i><span>${name} <b>${watts(w)}</b></span></li>`).join('')}</ul>
+      ${!l.onBattery && l.pvW > 50 ? `<p class="none">The panels are putting ${watts(l.pvW)} into the battery.</p>` : ''}`;
+  } else $('use').innerHTML = '';
+
+  $('todo').innerHTML = plan.actions.length ? plan.actions.map((a) => {
+    const [day, ...rest] = a.when.split(', ');
+    const mark = a.tone === 'sun' ? '<i></i>' : a.tone === 'wapda' ? '<i class="k-wapda"></i>' : '';
+    return `<li class="${esc(a.tone)}"><time><b>${esc(day)}</b>${esc(rest.join(', '))}</time><div><h3>${mark}${esc(nb(a.title))}</h3><p>${esc(nb(a.body))}</p></div></li>`;
+  }).join('') : '<li class="none" style="display:block">Nothing needs changing.</li>';
+
+  const out = plan.forecast.outlook;
+  $('sun-block').hidden = !out.length;
+  if (out.length) {
+    const use = out[0].expectedLoadKwh, max = Math.max(use, ...out.map((d) => d.expectedSolarKwh)) * 1.02;
+    $('sun').innerHTML = out.map((d) => `<div class="sunrow"><span><b>${esc(dayName(d.date))}</b>, ${esc(d.label)}</span><b>${d.expectedSolarKwh.toFixed(0)} kWh</b><div class="meter" aria-hidden="true"><i style="width:${(d.expectedSolarKwh / max) * 100}%"></i><u style="left:${(use / max) * 100}%"></u></div></div>`).join('')
+      + `<p class="none">The dark line marks the ${use.toFixed(0)} kWh your house uses in a normal day.</p>`;
+  }
+}
+
+// Days
+function daysHeadline() {
+  const m = plan.money, kwh = plan.days.reduce((a, d) => a + d.gridKwh, 0);
+  if (!plan.days.some((d) => d.samples)) return { title: 'No history yet', body: 'Days appear here once the inverter has reported for a while.' };
+  if (kwh < 0.05) return { title: 'No WAPDA for 7 days', body: m ? `Solar saved you ${rs(m.weekSavedRs)}.` : 'Sun and battery carried the house the whole week.' };
+  if (!m) return { title: `${kwh.toFixed(0)} units from WAPDA in 7 days`, body: 'Add your price per unit in settings to see this in rupees.' };
+  return { title: `WAPDA cost ${rs(m.weekGridRs)} in 7 days`, body: `Solar saved you ${rs(m.weekSavedRs)}.${m.monthGridRs ? ` At this rate WAPDA is about ${rs(m.monthGridRs)} a month.` : ''}` };
+}
+function guessName(g) { const p = g.split(' / '); return p.length > 1 ? `${p.slice(0, -1).join(', ')} or ${p[p.length - 1]}` : g; }
+function renderDays() {
+  const days = plan.days, max = Math.max(1, ...days.map((d) => d.loadKwh));
+  if (dayIndex === null || dayIndex >= days.length) dayIndex = days.length - 1;
+  $('week').innerHTML = days.map((d, i) => {
+    const grid = Math.min(d.gridKwh, d.loadKwh), own = d.loadKwh - grid;
+    return `<button aria-pressed="${i === dayIndex}" data-i="${i}" aria-label="${esc(dayName(d.date))}: used ${d.loadKwh.toFixed(1)} kilowatt hours, ${d.gridKwh.toFixed(1)} from WAPDA">
+      <span class="bar">${grid > 0.05 ? `<i class="grid k-wapda" style="height:${(grid / max) * 100}%"></i>` : ''}<i class="own" style="height:${(own / max) * 100}%"></i></span><span class="day">${dateFmt(d.date, { weekday: 'short' })}</span></button>`;
+  }).join('');
+  $('week').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    dayIndex = +b.dataset.i; delete $('day-chart').dataset.picked; renderDays(); $('week').children[dayIndex].focus({ preventScroll: true });
+  }));
+
+  const d = days[dayIndex], price = plan.settings.tariffPerKwh;
+  const cost = (kwh) => (price > 0 ? `, ${rs(kwh * price)}` : '');
+  $('day-title').textContent = daysFrom(d.date) > -2 ? `${dayName(d.date)}, ${dateFmt(d.date, { day: 'numeric', month: 'long' })}` : dateFmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' });
+  const has = d.samples > 0;
+  $('day-facts').innerHTML = has ? nb(`The house used <b>${d.loadKwh.toFixed(1)} kWh</b>. The panels made ${d.solarKwh.toFixed(1)} kWh and WAPDA supplied <b>${d.gridKwh < 0.05 ? 'nothing' : `${d.gridKwh.toFixed(1)} kWh${cost(d.gridKwh)}`}</b>.`) : 'The inverter sent no readings this day.';
+  $('day-chart').hidden = $('day-readout').hidden = !has;
+  if (has && tab === 'days') {
+    const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
+    tank($('day-chart'), d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, battPct: h.battPct, wapda: h.wapdaMin / 60 })), { floorPct: plan.settings.batteryFloorPct, describe: say, onHour: (i) => { $('day-readout').textContent = nb(say(i)); } });
+    if (!$('day-chart').dataset.picked) $('day-readout').textContent = 'Slide along the chart to see any hour.';
+  }
+  $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${has ? 'It did not run at all.' : 'No readings.'}</li>`;
+  $('day-loads').innerHTML = d.loads.length ? d.loads.map((e) => `<li><h3>${esc(guessName(e.guess))}</h3><span class="kwh">${e.kwh.toFixed(1)} kWh</span><p>${nb(`${watts(e.watts)} from ${hm(e.start)} ${e.ongoing ? 'and still running' : `to ${hm(e.end)}`}`)}. ${e.onGridPct >= 95 ? 'All on WAPDA.' : e.onGridPct >= 5 ? `${e.onGridPct}% on WAPDA.` : 'No WAPDA.'}</p></li>`).join('') + '<li class="none" style="display:block">Names are guesses from the size and length of each load.</li>' : `<li class="none" style="display:block">${has ? 'No big loads.' : 'No readings.'}</li>`;
+}
+
+// Alerts and phone push
+function alertsHeadline() {
+  const day = plan?.generatedAt.slice(0, 10), today = alerts.filter((a) => a.key !== 'test' && a.at.slice(0, 10) === day).length;
+  return today ? { title: `${today} alert${today > 1 ? 's' : ''} today`, body: '' } : { title: 'No alerts today', body: 'You will hear when WAPDA takes over, the battery runs low or the inverter is overloaded.' };
+}
+function renderAlerts() {
+  const list = alerts.filter((a) => a.key !== 'test');
+  const groups = new Map();
+  for (const a of list) { const d = a.at.slice(0, 10); groups.set(d, [...(groups.get(d) ?? []), a]); }
+  $('alerts').innerHTML = [...groups].map(([d, as]) => `<section><h2>${esc(plan ? dayName(d) : d)}</h2><ol class="timetable">${as.map((a) => `<li class="${esc(a.level)}"><time><b>${hm(a.at.slice(11, 16))}</b></time><div><h3>${esc(a.title)}</h3><p>${esc(nb(a.text))}</p></div></li>`).join('')}</ol></section>`).join('');
+}
+function renderPush() {
+  const { server, phone, error } = push;
+  let h = 'Phone alerts', body = '', buttons = '';
+  if (session === 'demo') body = 'Sign in with your Knox account to get alerts for your own house.';
+  else if (!isApp) body = 'Install the Android app to get alerts on your phone, even when it is closed.';
+  else if (!server) body = 'Waiting for the planner.';
+  else if (!server.ready) { h = 'Phone alerts are off'; body = server.problem || "This server does not send phone alerts yet."; }
+  else if (!phone?.enabled) { h = 'Phone alerts are off'; body = 'Turn them on to hear from your inverter even when this app is closed.'; buttons = '<button class="solid" data-do="on">Turn on phone alerts</button>'; }
+  else if (!phone.allowed) { h = 'Phone alerts are blocked'; body = 'Open your phone settings, then Apps, Knox Solar, Notifications, and allow them.'; buttons = '<button class="solid" data-do="on">Check again</button>'; }
+  else { h = 'Phone alerts are on'; body = 'They arrive even when this app is closed.'; buttons = '<button class="solid" data-do="test">Send a test alert</button><button class="text" data-do="off">Turn off</button>'; }
+  $('push').innerHTML = `<h2>${h}</h2><p>${esc(body)}</p>${error ? `<p class="formerror" role="alert">${esc(error)}</p>` : ''}${buttons ? `<div class="buttons">${buttons}</div>` : ''}`;
+  $('push').querySelectorAll('[data-do]').forEach((b) => b.addEventListener('click', () => pushAction(b.dataset.do, b)));
+}
+async function registerPhone() {
+  const { token } = await Push.enable(push.server.config);
+  store.set('pushToken', token);
+  await api('/api/push/register', { method: 'POST', body: { token, name: push.phone?.device ?? 'Phone' } });
+}
+async function pushAction(what, button) {
+  button.disabled = true;
+  push.error = '';
+  try {
+    if (what === 'on') await registerPhone();
+    if (what === 'test') { await api('/api/push/test', { method: 'POST', body: { token: store.get('pushToken') } }); button.textContent = 'Sent. Check your notifications'; return; }
+    if (what === 'off') {
+      const token = store.get('pushToken');
+      await Push.disable();
+      store.set('pushToken', null);
+      if (token) await api('/api/push/unregister', { method: 'POST', body: { token } });
+    }
+  } catch (e) { push.error = e.code === 'BLOCKED' ? 'Notifications are blocked. Allow them in your phone settings under Apps, Knox Solar.' : e.message; }
+  try { push.phone = await Push.status(); } catch { /* keep the last known state */ }
+  renderPush();
+}
+async function loadPush() {
+  if (isApp && Push) {
+    try {
+      [push.server, push.phone] = await Promise.all([api('/api/push'), Push.status()]);
+      // Tokens change now and then, and the server may have a fresh device list: check in once per start.
+      if (session !== 'demo' && push.server.ready && push.phone.enabled && push.phone.allowed && !push.checked) { push.checked = true; await registerPhone(); }
+    } catch (e) { if (!(e instanceof Unreachable || e instanceof SignedOut)) push.error = e.message; }
+  }
+  renderPush();
+}
+function markSeen() { store.set('lastAlertId', String(alerts.reduce((m, a) => Math.max(m, a.id), Number(store.get('lastAlertId')) || 0))); $('alert-dot').hidden = true; }
+async function loadAlerts() {
+  try { ({ alerts } = await api('/api/alerts')); } catch { return; }
+  renderAlerts();
+  if (tab === 'alerts') { markSeen(); header(); } else $('alert-dot').hidden = !alerts.some((a) => a.id > (Number(store.get('lastAlertId')) || 0) && a.key !== 'test');
+}
+
+// Ask
+const SUGGEST = ['Can I run the AC this afternoon?', 'Why did WAPDA come on last night?', 'What should I switch off right now?', 'Kal solar kaisa rahega?'];
+$('suggest').innerHTML = SUGGEST.map((q) => `<button type="button">${esc(q)}</button>`).join('');
+$('suggest').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => ask(b.textContent)));
+$('ask-form').addEventListener('submit', (e) => { e.preventDefault(); ask($('ask-input').value); });
+async function ask(text) {
+  const q = text.trim();
+  if (!q || $('ask-send').disabled) return;
+  $('ask-input').value = ''; $('suggest').hidden = true; $('ask-send').disabled = true;
+  const add = (cls, t) => { const el = document.createElement('p'); el.className = cls; el.dir = 'auto'; el.textContent = t; $('msgs').append(el); el.scrollIntoView({ block: 'nearest' }); return el; };
+  add('q', q);
+  const a = add('a', 'Reading your numbers…');
+  try {
+    const r = await api('/api/ask', { method: 'POST', body: { question: q, history: chat }, timeout: 120000 });
+    a.innerHTML = esc(r.answer).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    chat = [...chat, { role: 'user', content: q }, { role: 'assistant', content: r.answer }].slice(-6);
+  } catch (e) { a.classList.add('err'); a.textContent = e.message || 'Sign in again to do that.'; }
+  $('ask-send').disabled = false;
+}
+
+// Sections
+function render() {
+  header();
+  if (!plan) return;
+  if (tab === 'now') renderNow();
+  if (tab === 'days') renderDays();
+  if (tab === 'alerts') renderAlerts();
+}
+function show(name) {
+  tab = name;
+  store.set('tab', name);
+  document.querySelectorAll('main .tab').forEach((t) => { t.hidden = t.id !== `tab-${name}`; });
+  document.querySelectorAll('#tabs button').forEach((b) => (b.dataset.tab === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  if (name === 'alerts') { markSeen(); renderPush(); }
+  scrollTo(0, 0);
+  render();
+}
+document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
+
+// Loading. The last good answer is kept, so the app still opens without internet.
+async function load(force = false) {
+  if (loading) return;
+  loading = true;
+  $('refresh').setAttribute('aria-busy', 'true');
+  try {
+    const p = await api(`/api/plan${force ? '?refresh=1' : ''}`);
+    if (!p.hero) trouble = { title: 'Update the planner', body: 'The planner is older than this app and needs updating.' };
+    else { plan = p; trouble = null; store.set('plan', JSON.stringify(p)); }
+  } catch (e) {
+    if (e instanceof SignedOut) signedOut(e.message);
+    else {
+      if (!plan) { try { plan = JSON.parse(store.get('plan') || 'null'); } catch { plan = null; } }
+      const seen = plan ? ` This is what it last sent, at ${hm(plan.generatedAt.slice(11, 16))} on ${dateFmt(plan.generatedAt, { day: 'numeric', month: 'long' })}.` : '';
+      trouble = e instanceof Unreachable
+        ? { offline: true, title: "Can't reach the planner", body: `Check your internet connection.${seen}` }
+        : { title: "Can't read the inverter", body: `${e.message}.${seen}`.replace(/\.\.+/g, '.') };
+    }
+  } finally { loading = false; $('refresh').removeAttribute('aria-busy'); }
+  render();
+}
+const refresh = (force) => Promise.all([load(force), loadAlerts()]);
+$('refresh').addEventListener('click', () => refresh(true));
+
+// Settings
+async function openSettings() {
+  const f = $('settings-form');
+  $('settings-msg').textContent = '';
+  try {
+    const s = await api('/api/settings');
+    for (const el of f.elements) if (el.name) el.value = el.name === 'performanceRatioPct' ? Math.round(s.performanceRatio * 100) : (s[el.name] ?? '');
+  } catch (e) { $('settings-msg').textContent = e.message; }
+  $('settings').showModal();
+  $('settings').scrollTop = 0;
+}
+$('settings-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const v = Object.fromEntries(new FormData(ev.target)), num = (x) => (x === '' || x == null ? null : Number(x));
+  if (!(num(v.panelKw) > 0)) { $('settings-msg').textContent = 'Enter the size of your panels in kW.'; return; }
+  if (!(num(v.batteryKwh) > 0)) { $('settings-msg').textContent = 'Enter the size of your battery in kWh.'; return; }
+  const body = { city: v.city, performanceRatio: (num(v.performanceRatioPct) ?? 75) / 100 };
+  for (const k of ['panelKw', 'batteryKwh', 'inverterKw', 'batteryFloorPct', 'overloadPct', 'tariffPerKwh', 'latitude', 'longitude']) body[k] = num(v[k]);
+  try { await api('/api/settings', { method: 'PUT', body }); $('settings').close(); await load(true); } catch (e) { $('settings-msg').textContent = e.message || 'Sign in again to do that.'; }
+});
+$('open-settings').addEventListener('click', openSettings);
+$('leave-demo').addEventListener('click', () => signedOut());
+$('settings-cancel').addEventListener('click', () => $('settings').close());
+$('sign-out').addEventListener('click', async () => {
+  await forgetPhone();
+  try { await api('/api/logout', { method: 'POST' }); } catch { /* signed out on this phone either way */ }
+  signedOut();
+});
+$('delete-account').addEventListener('click', async () => {
+  const b = $('delete-account');
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again to delete everything'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete my data'; }, 5000); return; }
+  try { await forgetPhone(); await api('/api/account', { method: 'DELETE' }); signedOut('Your data has been deleted from the server.'); } catch (e) { $('settings-msg').textContent = e.message || 'That did not work. Try again.'; }
+});
+async function forgetPhone() {
+  const token = store.get('pushToken');
+  store.set('pushToken', null);
+  try { if (token) await api('/api/push/unregister', { method: 'POST', body: { token } }); } catch { /* the server drops it when delivery fails */ }
+  try { await Push?.disable(); } catch { /* nothing to turn off */ }
+}
+
+// Signing in
+function signedOut(message = '') {
+  session = ''; plan = null; alerts = []; chat = []; trouble = null; filled = false; dayIndex = null;
+  Object.assign(push, { server: null, phone: null, error: '', checked: false });
+  for (const k of ['session', 'plan', 'lastAlertId', 'tab']) store.set(k, null);
+  $('msgs').textContent = ''; $('suggest').hidden = false;
+  for (const id of ['use', 'todo', 'sun', 'week', 'day-facts', 'alerts']) $(id).textContent = '';
+  if (isApp) cap.Plugins?.Widget?.disconnect?.()?.catch?.(() => {});
+  if ($('settings').open) $('settings').close();
+  const f = $('login-form').elements;
+  f.password.value = ''; f.server.value = BASE === HOME ? '' : BASE;
+  $('login-msg').textContent = message;
+  $('own-server').hidden = !isApp;
+  if (!$('login').open) $('login').showModal();
+}
+function address(input) {
+  let v = String(input ?? '').trim();
+  if (!v) return HOME;
+  if (/\s/.test(v)) return null;
+  if (!/^https?:\/\//i.test(v)) v = `${/\.[a-z]{2,}(:\d+)?$/i.test(v) ? 'https' : 'http'}://${v}`;
+  try { const u = new URL(v); return `${u.protocol}//${u.host}`; } catch { return null; }
+}
+async function enter(token) {
+  session = token;
+  store.set('session', token);
+  if (isApp) store.set('server', BASE === HOME ? null : BASE);
+  $('login-form').elements.password.value = '';
+  $('login').close();
+  await start();
+}
+$('login').addEventListener('cancel', (e) => e.preventDefault());
+$('login-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target.elements, msg = $('login-msg');
+  if (!f.user.value.trim() || !f.password.value) { msg.textContent = 'Enter your Knox username and password.'; return; }
+  if (isApp) { const to = address(f.server.value); if (!to) { msg.textContent = 'That server address is not right.'; return; } BASE = to; }
+  $('login-go').disabled = true; msg.textContent = 'Checking with Knox…';
+  try {
+    const { token } = await api('/api/login', { method: 'POST', body: { user: f.user.value, password: f.password.value, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, timeout: 60000 });
+    await enter(token);
+  } catch (e) { msg.textContent = e instanceof Unreachable ? "Can't reach the server. Check your internet connection." : e.message; }
+  $('login-go').disabled = false;
+});
+$('try-demo').addEventListener('click', () => { if (isApp) BASE = HOME; enter('demo'); });
+
+async function start() {
+  if (!started) {
+    started = true;
+    setInterval(() => { if (!document.hidden && session) refresh(); }, 60_000);
+    document.addEventListener('visibilitychange', () => { if (!session) return; if (document.hidden) feedWidget(); else { refresh(); loadPush(); } });
+  }
+  feedWidget();
+  try { health = await api('/api/health'); } catch { health = {}; }
+  $('ask-tab').hidden = !health.ai || session === 'demo';
+  $('account-row').hidden = session === 'demo'; $('demo-row').hidden = session !== 'demo';
+  const last = store.get('tab');
+  show(['days', 'alerts'].includes(last) || (last === 'ask' && health.ai) ? last : 'now');
+  await Promise.all([refresh(), loadPush()]);
+}
+if (session) start(); else signedOut();

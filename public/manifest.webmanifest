@@ -1,0 +1,16 @@
+{
+  "name": "Knox Solar",
+  "short_name": "Solar",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#1B3A8C",
+  "theme_color": "#1B3A8C",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

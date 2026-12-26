@@ -1,0 +1,16 @@
+# secrets
+.env
+.env.*
+!.env.example
+firebase/*.json
+*.keystore
+*.jks
+data/
+# generated
+node_modules/
+dist/
+www/
+cloud/
+.vercel/
+android/
+*.apk
