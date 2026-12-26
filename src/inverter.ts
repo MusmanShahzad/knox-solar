@@ -9,6 +9,8 @@ export { plainName } from './readings.js';
 export interface Reading { value: string; unit: string }
 export type Readings = Record<string, Reading>;
 
+/** Long-term production, from the platform's own daily totals. */
+export interface Records { days: Array<[string, number]>; months: Array<[string, number]>; totalKwh: number | null; bestDay: [string, number] | null; bestMonth: [string, number] | null; since: string | null }
 export interface PlantInfo {
   name: string;
   city: string;
@@ -232,6 +234,31 @@ export class InverterClient {
   }
 
   async plant(): Promise<PlantInfo> { return (await this.chain()).plant; }
+
+  /** What the plant made day by day over the last 13 months, and in all, as the platform keeps it. */
+  async records(): Promise<Records> {
+    const c = await this.chain();
+    return this.cached(`records:${c.pid}`, 3 * 3600, async () => {
+      const today = dateStr(this.nowN()), y = +today.slice(0, 4), m = +today.slice(5, 7), days: Array<[string, number]> = [];
+      let failed = 0;
+      for (let k = 0; k < 13; k++) {
+        const d = new Date(Date.UTC(y, m - 1 - k, 1)), ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+        try {
+          const r = await this.t.call('queryPlantEnergyMonthPerDay', { plantid: c.pid, date: ym });
+          for (const p of r?.perday ?? []) { const v = Number(p?.val), day = String(p?.ts ?? '').slice(0, 10); if (v > 0 && v < 2000 && /^\d{4}-\d\d-\d\d$/.test(day) && day <= today) days.push([day, Math.round(v * 100) / 100]); }
+        } catch (e) { if (e instanceof LoginRefused) throw e; if (++failed >= 3) break; }
+      }
+      if (failed >= 3 && !days.length) throw new Error('The inverter platform did not give the long-term history.');
+      days.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+      let totalKwh: number | null = null;
+      try { const v = Number((await this.t.call('queryPlantEnergyTotal', { plantid: c.pid }))?.energy); if (v > 0) totalKwh = Math.round(v * 10) / 10; } catch (e) { if (e instanceof LoginRefused) throw e; }
+      const byMonth = new Map<string, number>();
+      for (const [d, v] of days) byMonth.set(d.slice(0, 7), (byMonth.get(d.slice(0, 7)) ?? 0) + v);
+      const months = [...byMonth].map(([k, v]) => [k, Math.round(v * 10) / 10] as [string, number]);
+      const top = <T extends [string, number]>(v: T[]) => v.reduce<T | null>((a, b) => (!a || b[1] > a[1] ? b : a), null);
+      return { days, months, totalKwh, bestDay: top(days), bestMonth: top(months), since: days[0]?.[0] ?? null };
+    });
+  }
 
   async live(): Promise<Live> {
     const c = await this.chain();

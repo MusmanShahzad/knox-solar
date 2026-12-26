@@ -52,7 +52,7 @@
   </section>
 
   <section class="tab" id="tab-days" hidden>
-    <div class="seg" data-group="days" role="tablist"><button type="button" role="tab" data-sub="week">Week</button><button type="button" role="tab" data-sub="day">Day</button><button type="button" role="tab" data-sub="usage">Usage</button></div>
+    <div class="seg" data-group="days" role="tablist"><button type="button" role="tab" data-sub="week">Week</button><button type="button" role="tab" data-sub="day">Day</button><button type="button" role="tab" data-sub="usage">Usage</button><button type="button" role="tab" data-sub="records">All time</button></div>
     <div class="sub" data-group="days" data-sub="week">
       <section class="lead" id="week-sum"><h2 id="week-title"></h2><p id="week-body"></p></section>
       <section><h2>Day by day</h2><p class="about" id="week-about">Each bar is what the house used. Red stripes are the part that came from WAPDA. Tap a day to open it.</p><div class="week" id="week" role="group" aria-label="Choose a day"></div></section>
@@ -63,6 +63,11 @@
       <label class="pick">Jump to a date<input type="date" id="day-pick" min="2015-01-01"></label>
       <section><h2>Where the power came from</h2><p class="facts" id="day-facts"></p><div class="flow" id="day-flow"></div></section>
       <section id="day-head"><h2>Hour by hour</h2><div class="chart" id="day-chart"></div><p class="readout" id="day-readout"></p></section>
+    </div>
+    <div class="sub" data-group="days" data-sub="records" hidden>
+      <section class="lead"><h2 id="rec-title"></h2><p id="rec-body"></p></section>
+      <section><h2>Month by month</h2><p class="about">What the panels made each month, from the inverter's own daily totals. Tap a month to see its best day.</p><div class="months" id="rec-months" role="group" aria-label="Months"></div><p class="none" id="rec-month"></p></section>
+      <section><h2>Records</h2><dl class="table" id="rec-table"></dl></section>
     </div>
     <div class="sub" data-group="days" data-sub="usage" hidden>
       <p class="about" id="usage-day"></p>

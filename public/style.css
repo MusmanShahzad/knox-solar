@@ -392,3 +392,11 @@ body.touring{overflow:hidden}
 #system-sum:empty{display:none}
 #system-sum{margin:-2px 0 12px!important}
 .choices b small{font-weight:500;font-size:.82rem;color:var(--ink-2)}
+
+/* All time: a bar for each month */
+.months{display:flex;align-items:flex-end;gap:4px;overflow-x:auto;padding:6px 0 2px;min-height:170px}
+.months button{flex:1 0 34px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;background:none;border:0;padding:4px 0;color:var(--ink-2);font:inherit;font-size:.74rem;border-radius:10px;min-height:44px}
+.months button i{display:block;width:70%;max-width:26px;border-radius:6px 6px 2px 2px;background:var(--sun)}
+.months button b{font-size:.72rem;font-weight:600;color:var(--ink)}
+.months button[aria-pressed=true]{background:var(--glaze);color:var(--ink)}
+.months .sk{flex:1 0 20px}

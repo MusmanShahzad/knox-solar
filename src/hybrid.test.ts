@@ -304,3 +304,21 @@ test('a plant position that cannot be right is not used for the weather', async 
   const china = new PlanService({ inverter: new InverterClient({ call: async (a, q) => { const r = await t2.call(a, q); if (a === 'queryPlants') Object.assign(r.plant[0], { lat: 39.9042, lon: 116.4074, address: { country: 'China' } }); return r; } }, () => utc, bj), weather: new MockWeather(t2.world), getSettings: () => settings(), now: bj, nowS: () => utc });
   assert.equal((await china.plan()).location?.label, 'plant location');
 });
+
+test('long-term records: daily totals over the months, the best day and month', async () => {
+  const local = () => n('2026-12-17 15:20:00'), t = new MockTransport(local);
+  let calls = 0;
+  const inv = new InverterClient({ call: (a, p) => { if (a === 'queryPlantEnergyMonthPerDay') calls++; return t.call(a, p); } }, () => Date.UTC(2026, 11, 17, 10, 20) / 1000, local);
+  const r = await inv.records();
+  assert.equal(calls, 13);
+  assert.deepEqual([r.since, r.days.at(-1)![0], r.months.length, r.totalKwh], ['2026-01-01', '2026-12-17', 12, 4312.6]);
+  assert.equal(r.bestDay![1], Math.max(...r.days.map((d) => d[1])));
+  assert.ok(['2026-06', '2026-07'].includes(r.bestMonth![0]), 'summer wins');
+  await inv.records(); assert.equal(calls, 13, 'kept for a while, not asked again');
+  // A platform that refuses says so; one failed month does not lose the rest.
+  let k = 0;
+  const flaky = new InverterClient({ call: (a, p) => { if (a === 'queryPlantEnergyMonthPerDay' && ++k === 2) throw new Error('busy'); return t.call(a, p); } }, () => 0, local);
+  assert.equal((await flaky.records()).months.length, 11);
+  const dead = new InverterClient({ call: (a, p) => { if (a === 'queryPlantEnergyMonthPerDay') throw new Error('no'); return t.call(a, p); } }, () => 0, local);
+  await assert.rejects(dead.records(), /did not give the long-term history/);
+});

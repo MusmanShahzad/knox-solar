@@ -163,6 +163,16 @@ export class MockTransport implements Transport {
       }
       case 'queryDeviceStatus':
         return { device: [{ status: 0 }] };
+      case 'queryPlantEnergyTotal':
+        return { energy: '4312.6' };
+      case 'queryPlantEnergyMonthPerDay': {
+        // A year of days: long bright summers, short winters, the odd dull day.
+        const [y, m] = String(params.date).split('-').map(Number), n = new Date(Date.UTC(y, m, 0)).getUTCDate(), today = dateStr(this.nowN());
+        return { perday: Array.from({ length: n }, (_, k) => {
+          const ts = `${y}-${String(m).padStart(2, '0')}-${String(k + 1).padStart(2, '0')}`, season = 15 + 9 * Math.cos(((m - 6.5) / 12) * 2 * Math.PI), dull = (k * 7 + m * 3) % 11 === 0 ? 0.45 : 1 - ((k * 5 + m) % 7) * 0.03;
+          return { ts: `${ts} 00:00:00`, val: ts > today || ts < '2026-01-01' ? '0.00' : (season * dull).toFixed(2) };
+        }) };
+      }
       case 'queryDeviceWarning':
         return { total: 1, warning: [{ desc: 'Battery low', handle: true, gts: `${dateStr(this.nowN() - 2 * 86400)} 21:40:12`, cts: `${dateStr(this.nowN() - 86400)} 08:15:00` }] };
       case 'queryDeviceCtrlField':

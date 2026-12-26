@@ -26,14 +26,14 @@ for (const old of ['dashboardKey', 'serverUrl', 'lastPlan', 'plan2']) store.set(
 let plan = null, health = {}, alerts = [], push = { server: null, phone: null, error: '' };
 let tab = 'now', dayIndex = null, trouble = null, loading = false, started = false, chat = [];
 // Sub-sections inside Days, Inverter and Settings.
-const SUBS = { now: ['live', 'ahead'], days: ['week', 'day', 'usage'], inverter: ['power', 'battery', 'other', 'devices', 'health'], settings: ['system', 'tuning', 'account'] };
+const SUBS = { now: ['live', 'ahead'], days: ['week', 'day', 'usage', 'records'], inverter: ['power', 'battery', 'other', 'devices', 'health'], settings: ['system', 'tuning', 'account'] };
 const subs = Object.fromEntries(Object.entries(SUBS).map(([g, names]) => [g, names.includes(store.get(`sub-${g}`)) && g !== 'settings' ? store.get(`sub-${g}`) : names[0]]));
 function setSub(group, name, draw = true) {
   subs[group] = name;
   if (group !== 'settings') store.set(`sub-${group}`, name);
   document.querySelectorAll(`.sub[data-group=${group}]`).forEach((el) => { el.hidden = el.dataset.sub !== name; });
   document.querySelectorAll(`.seg[data-group=${group}] button`).forEach((b) => b.setAttribute('aria-selected', String(b.dataset.sub === name)));
-  if (group === 'settings') { $('settings-save').hidden = name === 'account'; $('settings').scrollTop = 0; } else if (draw) { scrollTo(0, 0); render(); if (group === 'inverter') renderInverter(); }
+  if (group === 'settings') { $('settings-save').hidden = name === 'account'; $('settings').scrollTop = 0; } else if (draw) { scrollTo(0, 0); render(); if (group === 'inverter') renderInverter(); if (group === 'days' && name === 'records') loadRecords(); }
   document.querySelector(`.seg[data-group=${group}] [aria-selected=true]`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 let inv = null, invError = '', otherDay = null, devices = null, devError = '', alertsLoaded = false;
@@ -179,6 +179,42 @@ function renderNow() {
     $('sun').innerHTML = out.map((d) => `<div class="sunrow"><span><b>${esc(dayName(d.date))}</b>, ${esc(weatherLine(d.weather) || d.label)}</span><b>${d.expectedSolarKwh.toFixed(d.expectedSolarKwh < 10 ? 1 : 0)} kWh</b><div class="meter" aria-hidden="true"><i style="width:${(d.expectedSolarKwh / max) * 100}%"></i><u style="left:${(use / max) * 100}%"></u></div>${d.like ? `<small>Much like ${esc(dayName(d.like.date))}, when the panels made ${d.like.solarKwh.toFixed(1)} kWh.</small>` : ''}</div>`).join('')
       + `<p class="none">The dark line marks the ${use.toFixed(0)} kWh your house uses in a normal day.</p>`;
   }
+}
+
+// All time: what the panels made over the months, and their best day.
+let records = null, recordsFor = '';
+async function loadRecords() {
+  const who = plan?.plantName ?? '';
+  if (records && recordsFor === who) return drawRecords();
+  $('rec-title').innerHTML = sk('64%', 26); $('rec-body').innerHTML = sk('80%'); $('rec-table').innerHTML = skRows(4); $('rec-month').textContent = '';
+  $('rec-months').innerHTML = [50, 70, 95, 120, 130, 125, 110, 90, 70, 50, 40, 45].map((h) => sk('auto', h)).join('');
+  try { records = await api('/api/records'); recordsFor = who; drawRecords(); }
+  catch (e) { if (e instanceof SignedOut) return signedOut(e.message); $('rec-title').textContent = 'No long-term history'; $('rec-body').textContent = e.message; $('rec-months').innerHTML = $('rec-table').innerHTML = ''; }
+}
+function drawRecords() {
+  const r = records, kwh = (v) => `${v.toFixed(v < 100 ? 1 : 0)} kWh`, long = (d) => dateFmt(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), mon = (ym, o = { month: 'long', year: 'numeric' }) => dateFmt(`${ym}-01`, o);
+  if (!r.bestDay) { $('rec-title').textContent = 'No long-term history yet'; $('rec-body').textContent = 'The inverter has not reported daily totals.'; $('rec-months').innerHTML = $('rec-table').innerHTML = ''; return; }
+  $('rec-title').textContent = nb(`Best day: ${kwh(r.bestDay[1])}`);
+  $('rec-body').textContent = nb(`That was ${long(r.bestDay[0])}. The best month was ${mon(r.bestMonth[0])}, with ${kwh(r.bestMonth[1])}.`);
+  const max = Math.max(...r.months.map((m) => m[1])), pick = (ym) => {
+    const days = r.days.filter((d) => d[0].startsWith(ym)), top = days.reduce((a, b) => (b[1] > a[1] ? b : a)), sum = days.reduce((a, d) => a + d[1], 0);
+    $('rec-month').textContent = nb(`${mon(ym)}: ${kwh(sum)} over ${days.length} days, about ${kwh(sum / days.length)} a day. Best day ${dateFmt(top[0], { day: 'numeric', month: 'long' })}, ${kwh(top[1])}.`);
+    document.querySelectorAll('#rec-months button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ym === ym)));
+    document.querySelector(`#rec-months button[data-ym="${ym}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  };
+  $('rec-months').innerHTML = r.months.map(([ym, v]) => `<button type="button" data-ym="${ym}" aria-pressed="false" aria-label="${esc(mon(ym))}, ${esc(kwh(v))}"><b>${v.toFixed(0)}</b><i style="height:${Math.max(4, (v / max) * 120)}px"></i><span>${esc(mon(ym, { month: 'short' }))}</span></button>`).join('');
+  document.querySelectorAll('#rec-months button').forEach((b) => b.addEventListener('click', () => pick(b.dataset.ym)));
+  pick(r.bestMonth[0]);
+  const last30 = r.days.slice(-30), avg = last30.reduce((a, d) => a + d[1], 0) / last30.length, low = r.days.reduce((a, b) => (b[1] < a[1] ? b : a));
+  const tariff = plan?.money?.tariffPerKwh, all = r.totalKwh ?? r.days.reduce((a, d) => a + d[1], 0);
+  $('rec-table').innerHTML = [
+    ['Best day', `${kwh(r.bestDay[1])}, ${dateFmt(r.bestDay[0], { day: 'numeric', month: 'long', year: 'numeric' })}`],
+    ['Best month', `${kwh(r.bestMonth[1])}, ${mon(r.bestMonth[0])}`],
+    ['Lowest day', `${kwh(low[1])}, ${dateFmt(low[0], { day: 'numeric', month: 'long', year: 'numeric' })}`],
+    ['Last 30 days', `about ${kwh(avg)} a day`],
+    [r.totalKwh ? 'Made since it was installed' : 'Made in these months', `${kwh(all)}${tariff ? `, worth about ${rs(all * tariff)}` : ''}`],
+    ['History starts', dateFmt(r.since, { day: 'numeric', month: 'long', year: 'numeric' })],
+  ].map(([k, v]) => row(k, nb(v))).join('');
 }
 
 // A day's weather on one line.
