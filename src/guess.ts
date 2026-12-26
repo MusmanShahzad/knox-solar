@@ -38,9 +38,10 @@ export function batteryKwhFrom(days: Sample[][]): number | null {
 
 export function suggest(plant: PlantInfo | null, readings: Readings, days: Sample[][]): Suggested {
   const out: Suggested = { estimated: [] };
-  const get = (...names: string[]) => { for (const [k, r] of Object.entries(readings)) if (names.includes(plainName(k))) { const n = Number(r.value); if (Number.isFinite(n) && n > 0) return n; } return null; };
-  const rated = get('acoutputratingactivepower', 'outputratingactivepower', 'nominaloutputactivepower', 'ratedpower');
-  if (rated) out.inverterKw = round(rated > 100 ? rated / 1000 : rated, 0.1);
+  // Watts, whichever unit the model reports in.
+  const get = (...names: string[]) => { for (const n of names) for (const [k, r] of Object.entries(readings)) if (plainName(k) === n) { const v = Number(r.value); if (Number.isFinite(v) && v > 0) return /^kw$/i.test(r.unit.trim()) || v <= 100 ? v * 1000 : v; } return null; };
+  const rated = get('acoutputratingactivepower', 'outputratingactivepower', 'nominaloutputactivepower', 'nonimaloutputactivepower', 'ratepower', 'ratedpower');
+  if (rated) out.inverterKw = round(rated / 1000, 0.1);
 
   const peak = Math.max(0, ...days.flat().map((s) => s.pvW)) / 1000;
   const nominal = plant?.nominalPowerW ? (plant.nominalPowerW > 100 ? plant.nominalPowerW / 1000 : plant.nominalPowerW) : 0;

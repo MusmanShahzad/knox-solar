@@ -55,7 +55,7 @@
     <div class="seg" data-group="days" role="tablist"><button type="button" role="tab" data-sub="week">Week</button><button type="button" role="tab" data-sub="day">Day</button><button type="button" role="tab" data-sub="usage">Usage</button></div>
     <div class="sub" data-group="days" data-sub="week">
       <section class="lead" id="week-sum"><h2 id="week-title"></h2><p id="week-body"></p></section>
-      <section><h2>Day by day</h2><p class="about">Each bar is what the house used. Red stripes are the part that came from WAPDA. Tap a day to open it.</p><div class="week" id="week" role="group" aria-label="Choose a day"></div></section>
+      <section><h2>Day by day</h2><p class="about" id="week-about">Each bar is what the house used. Red stripes are the part that came from WAPDA. Tap a day to open it.</p><div class="week" id="week" role="group" aria-label="Choose a day"></div></section>
       <section id="review-block"><h2>How the week went</h2><div id="review"></div></section>
     </div>
     <div class="sub" data-group="days" data-sub="day" hidden>
@@ -105,7 +105,7 @@
     <div class="sub" data-group="inverter" data-sub="health" hidden>
       <p class="about">Problems the inverter has reported, and everything it is measuring.</p>
       <section><h2>Faults</h2><ol class="timetable" id="faults"></ol></section>
-      <section><h2>Details</h2><dl class="table" id="device"></dl>
+      <section><h2>Details</h2><p class="about" id="system-sum"></p><dl class="table" id="device"></dl>
         <details id="readings-block"><summary>All readings</summary><dl class="table" id="readings"></dl></details>
       </section>
     </div>

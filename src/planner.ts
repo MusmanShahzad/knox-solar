@@ -106,6 +106,15 @@ export interface Sample {
   returnV?: number | null;
   /** The battery voltage at which it leaves the battery for WAPDA. */
   leaveV?: number | null;
+  /** Power going back to the grid, on systems that sell their spare. */
+  exportW?: number;
+  /** An inverter with no battery that only reports what the panels make: loadW repeats pvW. */
+  pvOnly?: boolean;
+  /** Watts per string of panels and per phase of the house, when there are several. */
+  strings?: number[];
+  phases?: number[];
+  /** The level was judged from the voltage because the inverter gives none. */
+  battEst?: boolean;
 }
 
 /** Inverters that, once on WAPDA, hold the battery back until it has charged up again. */
@@ -366,6 +375,9 @@ export interface HourForecast {
   radiationWm2: number;
   cloudPct: number;
   tempC: number;
+  /** WMO weather code and chance of rain, when the weather service gives them. */
+  code?: number;
+  rainPct?: number;
 }
 
 /** Open-Meteo radiation at label T is the mean of the preceding hour, so shift back to the slot start. */
@@ -383,9 +395,93 @@ export function parseOpenMeteo(body: any): HourForecast[] {
       radiationWm2: Math.max(0, num(h.shortwave_radiation, i)),
       cloudPct: Math.min(100, Math.max(0, num(h.cloud_cover, i))),
       tempC: num(h.temperature_2m, i),
+      ...(Array.isArray(h.weather_code) && Number.isFinite(Number(h.weather_code[i])) && h.weather_code[i] !== null ? { code: Number(h.weather_code[i]) } : {}),
+      ...(Array.isArray(h.precipitation_probability) && h.precipitation_probability[i] !== null && Number.isFinite(Number(h.precipitation_probability[i])) ? { rainPct: Number(h.precipitation_probability[i]) } : {}),
     });
   });
   return out;
+}
+
+/** The sky over a stretch of hours in a few plain words, the way weather apps name a day. */
+export function skyOf(hours: HourForecast[]): string {
+  if (!hours.length) return '';
+  const count = (lo: number, hi: number) => hours.filter((h) => h.code !== undefined && h.code >= lo && h.code <= hi).length;
+  const cloud = hours.reduce((a, h) => a + h.cloudPct, 0) / hours.length, share = (n: number) => n / hours.length;
+  if (count(95, 99) >= 1) return 'Thunderstorms';
+  if (share(count(71, 77) + count(85, 86)) >= 0.25) return 'Snow';
+  if (share(count(61, 67) + count(80, 82)) >= 0.25) return 'Rain';
+  if (count(51, 67) + count(80, 82) >= 2) return cloud >= 60 ? 'Cloudy with some rain' : 'Sun with a chance of rain';
+  if (share(count(45, 48)) >= 0.4) return 'Fog';
+  const fog = count(45, 48) >= 2 ? ', fog at first' : '';
+  return `${cloud < 20 ? 'Sunny' : cloud < 45 ? 'Mostly sunny' : cloud < 70 ? 'Partly cloudy' : 'Cloudy'}${fog}`;
+}
+
+/** The weather of one calendar day, for showing beside what the panels made. */
+export interface DayWeather { sky: string; tMax: number; tMin: number; rainPct: number | null; cloudPct: number; sunKwhM2: number }
+export function weatherOf(fc: HourForecast[], date: string): DayWeather | null {
+  const day = fc.filter((f) => dateStr(f.time) === date);
+  if (day.length < 20) return null;
+  const light = day.filter((f) => hourOf(f.time) >= 7 && hourOf(f.time) <= 17), rain = light.map((f) => f.rainPct).filter((v): v is number => v !== undefined);
+  return {
+    sky: skyOf(light), tMax: Math.round(Math.max(...day.map((f) => f.tempC))), tMin: Math.round(Math.min(...day.map((f) => f.tempC))),
+    rainPct: rain.length ? Math.round(Math.max(...rain)) : null, cloudPct: Math.round(light.reduce((a, f) => a + f.cloudPct, 0) / Math.max(1, light.length)),
+    sunKwhM2: r2(day.reduce((a, f) => a + f.radiationWm2, 0) / 1000),
+  };
+}
+
+/** A full battery makes the inverter hold the panels back, so what they give then says nothing about the sun. */
+const heldBack = (p: Sample) => !p.pvOnly && p.onBattery && !p.exportW && (p.battPct ?? 0) >= 96 && (p.chargeW ?? 0) < 60;
+
+/**
+ * What these panels really give per unit of sunshine, learned from their own recent days: watts per W/m², for each hour of
+ * the day (roof direction and shade make mornings and afternoons differ) and overall. Hours when the panels were held back
+ * are left out. Null until there is enough to go on.
+ */
+export interface Learned { perHour: Array<number | null>; overall: number | null; points: number }
+export function learnYield(days: Sample[][], fc: HourForecast[], now: Naive): Learned {
+  const byHour = new Map<number, { w: number; h: number; held: number; n: number }>();
+  for (const day of days) {
+    const dt = durationsH(day);
+    day.forEach((p, i) => {
+      const e = byHour.get(floorHour(p.ts)) ?? { w: 0, h: 0, held: 0, n: 0 };
+      e.n++;
+      if (heldBack(p)) e.held++; else { e.w += p.pvW * dt[i]; e.h += dt[i]; }
+      byHour.set(floorHour(p.ts), e);
+    });
+  }
+  const perHour: number[][] = Array.from({ length: 24 }, () => []), all: number[] = [];
+  for (const f of fc) {
+    const a = byHour.get(f.time);
+    if (f.time >= floorHour(now) || f.radiationWm2 < 80 || !a || a.h < 0.4 || a.held > a.n / 2) continue;
+    const ratio = a.w / a.h / f.radiationWm2;
+    if (!(ratio > 0.05 && ratio < 60)) continue;
+    perHour[hourOf(f.time)].push(ratio); all.push(ratio);
+  }
+  const median = (v: number[]) => { const s = [...v].sort((x, y) => x - y); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
+  return { perHour: perHour.map((v) => (v.length >= 2 ? median(v) : null)), overall: all.length >= 6 ? median(all) : null, points: all.length };
+}
+/** The forecast rewritten so that the usual formula gives what was learned. */
+export function applyLearned(fc: HourForecast[], l: Learned, s: EnergySettings): HourForecast[] {
+  const base = s.panelKw * s.performanceRatio;
+  if (l.overall === null || !(base > 0)) return fc;
+  return fc.map((f) => ({ ...f, radiationWm2: f.radiationWm2 * Math.min(4, Math.max(0.15, (l.perHour[hourOf(f.time)] ?? l.overall!) / base)) }));
+}
+/** One number for a day: what the panels gave per unit of strong sunshine, when nothing held them back. */
+export function dayYield(day: Sample[], fc: HourForecast[]): number | null {
+  const sun = new Map(fc.filter((f) => f.radiationWm2 >= 300).map((f) => [f.time, f.radiationWm2]));
+  const r = day.filter((p) => !heldBack(p) && sun.has(floorHour(p.ts)) && p.pvW > 0).map((p) => p.pvW / sun.get(floorHour(p.ts))!).sort((x, y) => x - y);
+  return r.length >= 8 ? Math.round(r[Math.floor(r.length / 2)] * 1000) / 1000 : null;
+}
+/** Are the panels giving less in the same sunshine than they used to? Needs a couple of weeks of its own history. */
+export interface PanelHealth { days: number; recent: number | null; usual: number | null; dropPct: number | null }
+export function panelHealth(perf: Array<[string, number]>): PanelHealth {
+  const v = [...perf].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-90), last = v.slice(-3).map((x) => x[1]), before = v.slice(0, -3).map((x) => x[1]).sort((a, b) => b - a);
+  if (last.length < 3 || before.length < 5) return { days: v.length, recent: null, usual: null, dropPct: null };
+  // "Usual" is what they gave on their better days: the top third, which dust has not touched.
+  const top = before.slice(0, Math.max(2, Math.ceil(before.length / 3))), usual = top.reduce((a, b) => a + b, 0) / top.length, recent = [...last].sort((a, b) => a - b)[1];
+  // All three recent days must be down, so one hazy day does not raise the alarm.
+  const down = last.every((x) => x < usual * 0.9);
+  return { days: v.length, recent, usual, dropPct: down ? Math.round((1 - recent / usual) * 100) : 0 };
 }
 
 export function expectedPvW(f: HourForecast, s: EnergySettings): number {
@@ -649,6 +745,10 @@ export interface DayOutlook {
   expectedSolarKwh: number;
   expectedLoadKwh: number;
   peakPvW: number;
+  /** The day as a weather app would name it, with temperatures and the chance of rain. */
+  weather: DayWeather | null;
+  /** A recent day with much the same sunshine, and what the panels made then. */
+  like: { date: string; solarKwh: number } | null;
 }
 
 export function dailyOutlook(fc: HourForecast[], profile: number[], calib: number, s: EnergySettings): DayOutlook[] {
@@ -669,6 +769,7 @@ export function dailyOutlook(fc: HourForecast[], profile: number[], calib: numbe
       expectedSolarKwh: r2(pv.reduce((a, b) => a + b, 0) / 1000),
       expectedLoadKwh: r2(loadKwh),
       peakPvW: Math.round(Math.max(...pv)),
+      weather: weatherOf(fc, d), like: null,
     });
   }
   return out;

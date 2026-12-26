@@ -11,7 +11,7 @@ import { ApiError } from './transport.js';
 
 export type Kind = 'power' | 'charge' | 'comfort';
 /** What a choice means, whatever this model calls it. */
-export type Mode = 'battery' | 'solar' | 'wapda' | 'solarwapda' | 'solaronly' | null;
+export type Mode = 'battery' | 'solar' | 'wapda' | 'feed' | 'solarwapda' | 'solaronly' | null;
 export interface Option { value: string; label: string; mode: Mode }
 export type Level = 'everyday' | 'advanced' | null;
 /** The two voltages that move the house between battery and WAPDA. */
@@ -22,18 +22,20 @@ const plain = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
 export function levelOf(id: string, name: string, choices: number, kind: Kind | null): Level {
   if (choices < 2) return null;
   if (kind) return 'everyday';
-  if (/default|reset|regulation|date|rating|frequency|battery type|output voltage|feed/.test(plain(name)) || /^sys_|reset|regulations|date_time/.test(id)) return null;
+  if (/default|reset|regulation|date|rating|frequency|battery type|output voltage|feed|grid tie|sell|export|parallel|output mode|phase/.test(plain(name)) || /^sys_|reset|regulations|date_time/.test(id)) return null;
   return 'advanced';
 }
 export function roleOf(name: string): Role | undefined {
   const n = plain(name);
-  return /back to discharge|redischarge|back to battery/.test(n) ? 'return' : /back to grid|back to utility|recharge voltage|comeback utility/.test(n) ? 'leave' : undefined;
+  return /back to discharge|redischarge|back to battery|comeback battery/.test(n) ? 'return' : /back to grid|back to utility|recharge voltage|comeback utility/.test(n) ? 'leave' : undefined;
 }
 
 export function kindOf(id: string, name: string): Kind | null {
   const n = name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-  if (/second|main output|time|rating|voltage|current|point/.test(n)) return null;
-  if (/^output (source )?priority( setting)?$/.test(n) || /^[a-z]+_output_source_priority$/.test(id)) return 'power';
+  // Some models call the real setting "… rating"; its id still says what it is. A second output is left alone.
+  if (/^[a-z]+_output_source_priority$/.test(id) && !/second/.test(n)) return 'power';
+  if (/second|time|rating|voltage|current|point/.test(n)) return null;
+  if (/^(main )?output (source )?priority( setting)?$/.test(n)) return 'power';
   if (/^(charger|charging|charge|battery charging) (source )?priority( setting)?$/.test(n) || /^([a-z]+_)?charger_source_priority$/.test(id)) return 'charge';
   if (/^(buzzer|beep|backlight|lcd backlight)\b/.test(n)) return 'comfort';
   return null;
@@ -42,14 +44,15 @@ export function kindOf(id: string, name: string): Kind | null {
 export function modeOf(kind: Kind | null, label: string): Mode {
   const l = label.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
   if (kind === 'power') {
-    if (/\bsbu\b|^solar (first )?batt|^batt/.test(l)) return 'battery';
+    if (/\bsbu\b|^solar (first )?bat|^batt|photovoltaic battery|pv battery/.test(l)) return 'battery';
+    if (/\bsuf\b|feed/.test(l)) return 'feed';
     if (/^(uti|util|utility|mains|grid|line)\b/.test(l)) return 'wapda';
-    if (/^(sub|suf|sol|solar|pv)\b/.test(l)) return 'solar';
+    if (/^(sub|sol|solar|pv|photovoltaic)\b/.test(l)) return 'solar';
   }
   if (kind === 'charge') {
     if (/\bonly\b|^oso\b/.test(l) && /solar|pv|^oso/.test(l)) return 'solaronly';
-    if (/\band\b|^snu\b/.test(l)) return 'solarwapda';
-    if (/^(solar|pv|cso|sol)\b/.test(l)) return 'solar';
+    if (/\band\b|^snu\b|same level|together|^solar utility$/.test(l)) return 'solarwapda';
+    if (/^(solar|soalr|pv|photovoltaic|cso|sof|sol)\b/.test(l)) return 'solar';
     if (/^(uti|util|utility|mains|grid|cut|cub)\b/.test(l)) return 'wapda';
   }
   return null;

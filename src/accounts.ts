@@ -19,7 +19,7 @@ export const KEEP_S = 90 * DAY;
 const PARTS = ['login', 'settings', 'devices', 'alerts'] as const;
 
 interface Login { user: string; pass: string; zone: string; refused?: boolean }
-type AlertState = { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string> };
+type AlertState = { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string>; perf?: Record<string, number>; perfAt?: string };
 
 /** One signed-in user's working set. */
 export interface User {
@@ -157,7 +157,7 @@ export class Accounts {
     const inverter = new InverterClient(t, () => this.nowMs() / 1000, now, () => u.settings.device);
     const push = new FcmPush({ setup: this.o.firebase, devices: [] });
     const u: User = { id, inverter, push, now, mock, settings: { ...DEFAULT_SETTINGS }, readAt: 0, alerts: new AlertCenter([push], (m) => console.warn(m)), plans: null as never };
-    u.plans = new PlanService({ inverter, weather, getSettings: () => u.settings, now, nowS: () => this.nowMs() / 1000 });
+    u.plans = new PlanService({ inverter, weather, getSettings: () => u.settings, perf: () => u.alerts.yields(), now, nowS: () => this.nowMs() / 1000 });
     return u;
   }
 

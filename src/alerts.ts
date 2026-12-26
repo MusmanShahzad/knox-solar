@@ -59,6 +59,8 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
     out.push({ key: `fault:${f.at}:${f.text.slice(0, 40)}`, level: f.open ? 'critical' : 'warn', title: f.open ? 'Inverter fault' : 'The inverter reported a fault', text: `${f.text}, at ${t(f.at).slice(0, 5)}.${f.open ? ' It is still active.' : ''}${hint}`, cooldownMin: 14 * 24 * 60 });
   }
 
+  if (plan.panels.dropPct !== null && plan.panels.dropPct >= 20) out.push({ key: 'panels-dull', level: 'warn', title: 'Your panels may need cleaning', text: `In the same sunshine they now give about ${plan.panels.dropPct}% less than on their better days, three days running. Dust is the usual cause; also look for new shade.`, cooldownMin: 6 * 24 * 60 });
+
   // Flipping between battery and WAPDA wears the inverter and flickers the lights.
   if (plan.watch.swaps >= 6) out.push({ key: 'swapping', level: 'warn', title: 'The inverter keeps switching', text: `It moved between battery and WAPDA ${plan.watch.swaps} times in three hours. If "Go back to the battery at" was lowered, set it higher again.`, cooldownMin: 6 * 60 });
 
@@ -108,7 +110,9 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
   }
 
   // Evening wrap-up, once per day.
-  if (hourOf(now) >= 21 && plan.today.samples > 100) {
+  if (hourOf(now) >= 21 && plan.today.samples > 100 && l?.pvOnly) {
+    out.push({ key: `daily:${plan.today.date}`, level: 'info', title: 'Today with solar', text: `The panels made ${plan.today.solarKwh.toFixed(1)} kWh today.`, cooldownMin: 20 * 60 });
+  } else if (hourOf(now) >= 21 && plan.today.samples > 100) {
     const d = plan.today;
     const money = plan.money ? ` WAPDA bill so far today ~Rs ${plan.money.todayGridRs}; solar saved ~Rs ${plan.money.todaySavedRs}.` : '';
     out.push({
@@ -145,10 +149,16 @@ export class AlertCenter {
   private events: AlertEvent[] = [];
   /** Inverter settings as last seen, to notice a change made anywhere: here, in the Knox app or on the inverter. */
   private setup: Record<string, string> | null = null;
+  /** Panel output per unit of strong sunshine, by day: a few months of it shows dust building up. */
+  private perf = new Map<string, number>();
+  private perfAt = '';
+  yields(): Array<[string, number]> { return [...this.perf]; }
   constructor(private readonly notifiers: Notifier[] = [], private readonly onError: (m: string) => void = () => {}) {}
 
-  export() { return { events: this.events, last: Object.fromEntries(this.last), ...(this.setup ? { setup: this.setup } : {}) }; }
-  import(s: { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string> } | undefined): void {
+  export() { return { events: this.events, last: Object.fromEntries(this.last), ...(this.setup ? { setup: this.setup } : {}), ...(this.perf.size ? { perf: Object.fromEntries(this.perf) } : {}), ...(this.perfAt ? { perfAt: this.perfAt } : {}) }; }
+  import(s: { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string>; perf?: Record<string, number>; perfAt?: string } | undefined): void {
+    this.perfAt = typeof s?.perfAt === 'string' ? s.perfAt : '';
+    this.perf = new Map(Object.entries(s?.perf ?? {}).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && typeof v === 'number'));
     this.setup = s?.setup && typeof s.setup === 'object' ? { ...s.setup } : null;
     this.events = Array.isArray(s?.events) ? [...s.events] : [];
     this.last = new Map(Object.entries(s?.last ?? {}));
@@ -161,6 +171,12 @@ export class AlertCenter {
     const fired: AlertEvent[] = [];
     // Old keys are of no use once their cooldown is long over.
     for (const [k, at] of this.last) if (now - at > 30 * 86400) this.last.delete(k);
+    // Sunshine figures from another place cannot be compared: start the record again when the location changes.
+    const at = plan.location ? `${plan.location.lat.toFixed(1)},${plan.location.lon.toFixed(1)}` : '';
+    if (at && this.perfAt && at !== this.perfAt) this.perf.clear();
+    if (at) this.perfAt = at;
+    for (const [d, v] of plan.watch.yields) this.perf.set(d, v);
+    for (const d of [...this.perf.keys()].sort().slice(0, -120)) this.perf.delete(d);
     const seen = plan.watch.setup;
     if (Object.keys(seen).length) {
       for (const [name, v] of Object.entries(seen)) {

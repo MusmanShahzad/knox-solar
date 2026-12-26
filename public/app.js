@@ -89,6 +89,7 @@ function dayName(d) {
 
 // Header: one sentence that answers the question for the section you are in
 function header() {
+  let placeAction = false;
   let h, action = null, state = plan?.hero.state ?? 'waiting';
   if (tab === 'days' && plan) h = daysHeadline();
   else if (tab === 'alerts') h = alertsHeadline();
@@ -104,8 +105,10 @@ function header() {
     h = { title: plan.hero.title, body: 'Add your panel and battery size to see how long the battery will last.' };
     action = ['Add your system', openSettings];
   } else if (tab === 'now' && plan?.weatherError) {
-    h = { title: plan.hero.title, body: `${plan.hero.body} There is no forecast: ${plan.weatherError}` };
-    action = ['Open settings', openSettings];
+    const lost = /where your house is/.test(plan.weatherError);
+    h = { title: plan.hero.title, body: lost ? `${plan.hero.body} For a weather forecast, the app needs to know where the house is.` : `${plan.hero.body} There is no forecast: ${plan.weatherError}` };
+    if (lost) placeAction = true;
+    action = placeAction ? ["Use this phone's location", locateAndSave] : ['Open settings', openSettings];
   }
   document.body.dataset.state = state;
   document.body.dataset.tab = tab;
@@ -132,7 +135,9 @@ function renderNow() {
   };
   $('forecast-block').hidden = !hrs.length;
   const at = plan.location?.label;
-  $('where').textContent = !at ? '' : ` The weather is for ${at === 'plant location' ? "your plant's place on the Knox map" : /^-?\d/.test(at) ? 'the location you set' : at}.`;
+  const sky = plan.weatherNow ? ` Right now: ${plan.weatherNow.sky.toLowerCase()}, ${plan.weatherNow.tempC}°C.` : '';
+  const how = plan.learnedFrom ? ` The sun forecast is learned from ${plan.learnedFrom} hours of what your own panels gave.` : plan.forecast.outlook.length ? ' The sun forecast uses a formula until a few sunny days are on record.' : '';
+  $('where').textContent = `${!at ? '' : ` The weather is for ${at === 'plant location' ? "your plant's place on the Knox map" : /^-?\d/.test(at) ? 'the location you set' : at}.`}${sky}${how}`;
   if (tab === 'now' && subs.now === 'ahead' && hrs.length) {
     timeline($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'long' }) })), {
       startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: say, onHour: (i) => { $('forecast-readout').textContent = nb(say(i)); },
@@ -142,17 +147,21 @@ function renderNow() {
 
   $('use-block').hidden = !l?.flow;
   if (l?.flow) {
-    $('use-title').textContent = nb(`The house is using ${watts(l.loadW)}`);
-    const words = flowWords(l.flow, true);
-    flowPicture($('use'), l.flow, { battPct: l.battPct, format: watts, live: true, label: words, idle: l.gridUp === false ? 'off' : 'not used' });
+    const solo = l.pvOnly, parts = (list, word) => (list?.length > 1 ? ` (${list.map((w, k) => `${word} ${k + 1}: ${watts(w)}`).join(', ')})` : '');
+    $('use-title').textContent = nb(solo ? (l.pvW >= 30 ? `The panels are giving ${watts(l.pvW)}` : 'The panels are resting') : `The house is using ${watts(l.loadW)}`);
+    const words = solo ? 'The sun feeds the house. What the house does not use goes to WAPDA.' : flowWords(l.flow, true);
+    flowPicture($('use'), l.flow, { battPct: l.battPct, format: watts, live: true, label: words, idle: l.gridUp === false ? 'off' : solo ? 'takes the rest' : 'not used', noBattery: plan.system ? !plan.system.battery : solo });
     $('use-words').textContent = words;
     const volts = (v, d = 1) => (v == null ? '' : `, ${v.toFixed(d)} V`);
     const batt = l.chargeW >= 15 ? `, filling at ${watts(l.chargeW)}` : l.dischargeW >= 15 ? `, giving ${watts(l.dischargeW)}` : l.chargeW == null ? '' : ', resting';
+    // Only the rows this kind of system has.
     $('use-details').innerHTML = [
-      ['Sun', watts(l.pvW)],
-      ['House', `${watts(l.loadW)}${l.loadPct == null ? '' : `, ${Math.round(l.loadPct)}% of the inverter`}`],
-      ['Battery', l.battPct == null ? 'No reading' : `${Math.round(l.battPct)}%${volts(l.battV)}${batt}`],
-      ['WAPDA', l.gridUp === false ? 'Off (load-shedding)' : l.gridW >= 15 ? `${watts(l.gridW)}${volts(l.gridV, 0)}` : l.gridUp ? `Available, not in use${volts(l.gridV, 0)}` : 'Not in use'],
+      ['Sun', `${watts(l.pvW)}${parts(l.strings, 'string')}`],
+      ...(solo ? [] : [
+        ['House', `${watts(l.loadW)}${l.loadPct == null ? '' : `, ${Math.round(l.loadPct)}% of the inverter`}${parts(l.phases, 'phase')}`],
+        ['Battery', l.battPct == null ? `No level from the inverter${volts(l.battV)}` : `${l.battEst ? 'about ' : ''}${Math.round(l.battPct)}%${volts(l.battV)}${batt}${l.battEst ? ' (level judged from its voltage)' : ''}`],
+        ['WAPDA', l.gridUp === false ? 'Off (load-shedding)' : l.gridW >= 15 ? `${watts(l.gridW)}${volts(l.gridV, 0)}` : l.exportW >= 15 ? `Getting ${watts(l.exportW)} from you${volts(l.gridV, 0)}` : l.gridUp ? `Available, not in use${volts(l.gridV, 0)}` : 'Not in use'],
+      ]),
       ['Reading taken', `${hm(l.ts.slice(11, 16))}${l.ts.slice(0, 10) === plan.generatedAt.slice(0, 10) ? '' : `, ${dayName(l.ts)}`}`],
     ].map(([k, v]) => row(k, nb(v))).join('');
   }
@@ -167,15 +176,19 @@ function renderNow() {
   $('sun-block').hidden = !out.length;
   if (out.length) {
     const use = out[0].expectedLoadKwh, max = Math.max(use, ...out.map((d) => d.expectedSolarKwh)) * 1.02;
-    $('sun').innerHTML = out.map((d) => `<div class="sunrow"><span><b>${esc(dayName(d.date))}</b>, ${esc(d.label)}</span><b>${d.expectedSolarKwh.toFixed(0)} kWh</b><div class="meter" aria-hidden="true"><i style="width:${(d.expectedSolarKwh / max) * 100}%"></i><u style="left:${(use / max) * 100}%"></u></div></div>`).join('')
+    $('sun').innerHTML = out.map((d) => `<div class="sunrow"><span><b>${esc(dayName(d.date))}</b>, ${esc(weatherLine(d.weather) || d.label)}</span><b>${d.expectedSolarKwh.toFixed(d.expectedSolarKwh < 10 ? 1 : 0)} kWh</b><div class="meter" aria-hidden="true"><i style="width:${(d.expectedSolarKwh / max) * 100}%"></i><u style="left:${(use / max) * 100}%"></u></div>${d.like ? `<small>Much like ${esc(dayName(d.like.date))}, when the panels made ${d.like.solarKwh.toFixed(1)} kWh.</small>` : ''}</div>`).join('')
       + `<p class="none">The dark line marks the ${use.toFixed(0)} kWh your house uses in a normal day.</p>`;
   }
 }
+
+// A day's weather on one line.
+const weatherLine = (w) => (w ? `${w.sky.toLowerCase()}, ${w.tMax}° / ${w.tMin}°${w.rainPct >= 20 ? `, rain ${w.rainPct}%` : ''}` : '');
 
 // Days
 function daysHeadline() {
   const m = plan.money, kwh = plan.days.reduce((a, d) => a + d.gridKwh, 0);
   if (!plan.days.some((d) => d.samples)) return { title: 'No history yet', body: 'Days appear here once the inverter has reported for a while.' };
+  if (plan.system && !plan.system.battery) return { title: `${plan.days.reduce((a, d) => a + d.solarKwh, 0).toFixed(0)} kWh from the sun in 7 days`, body: m ? `Worth about ${rs(plan.days.reduce((a, d) => a + d.solarKwh, 0) * m.tariffPerKwh)} at your WAPDA price.` : '' };
   if (kwh < 0.05) return { title: 'No WAPDA for 7 days', body: m ? `Solar saved you ${rs(m.weekSavedRs)}.` : 'Sun and battery carried the house the whole week.' };
   if (!m) return { title: `${kwh.toFixed(0)} units from WAPDA in 7 days`, body: 'Add your price per unit in settings to see this in rupees.' };
   return { title: `WAPDA cost ${rs(m.weekGridRs)} in 7 days`, body: `Solar saved you ${rs(m.weekSavedRs)}.${m.monthGridRs ? ` At this rate WAPDA is about ${rs(m.monthGridRs)} a month.` : ''}` };
@@ -204,9 +217,11 @@ function renderDays() {
   const cost = (kwh) => (price > 0 ? `, ${rs(kwh * price)}` : '');
   $('day-title').textContent = daysFrom(d.date) > -2 ? `${dayName(d.date)}, ${dateFmt(d.date, { day: 'numeric', month: 'long' })}` : dateFmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' });
   const has = d.samples > 0;
-  $('day-facts').innerHTML = has ? nb(`The house used <b>${d.loadKwh.toFixed(1)} kWh</b>. The panels made ${d.solarKwh.toFixed(1)} kWh and WAPDA supplied <b>${d.gridKwh < 0.05 ? 'nothing' : `${d.gridKwh.toFixed(1)} kWh${cost(d.gridKwh)}`}</b>.`) : 'The inverter sent no readings this day.';
+  const bare = plan.system && !plan.system.battery, sent = d.flow?.sunToWapda ?? 0, sky = d.weather ? `<span class="wx">Weather: ${esc(weatherLine(d.weather))}.</span>` : '';
+  $('day-facts').innerHTML = !has ? 'The inverter sent no readings this day.' : nb(`${bare ? `The panels made <b>${d.solarKwh.toFixed(1)} kWh</b>.` : `The house used <b>${d.loadKwh.toFixed(1)} kWh</b>. The panels made ${d.solarKwh.toFixed(1)} kWh and WAPDA supplied <b>${d.gridKwh < 0.05 ? 'nothing' : `${d.gridKwh.toFixed(1)} kWh${cost(d.gridKwh)}`}</b>.`}${sent >= 0.05 ? ` ${sent.toFixed(1)} kWh went back to WAPDA.` : ''} ${sky}`);
   $('day-flow').hidden = !has || !d.flow;
-  if (has && d.flow) flowPicture($('day-flow'), d.flow, { battPct: null, format: (v) => `${v.toFixed(1)} kWh`, live: false, label: flowWords(d.flow, false) });
+  if (has && d.flow) flowPicture($('day-flow'), d.flow, { battPct: null, format: (v) => `${v.toFixed(1)} kWh`, live: false, label: flowWords(d.flow, false), noBattery: bare });
+  $('week-about').textContent = bare ? 'Each bar is what the panels made that day. Tap a day to open it.' : 'Each bar is what the house used. Red stripes are the part that came from WAPDA. Tap a day to open it.';
   $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = !has;
   $('usage-day').textContent = `${$('day-title').textContent}: when WAPDA ran and what used the most.`;
   $('day-prev').disabled = false; $('day-next').disabled = d.date >= plan.generatedAt.slice(0, 10);
@@ -247,6 +262,7 @@ $('day-pick').addEventListener('change', (e) => { if (e.target.value && plan) op
 const MODES = {
   battery: { name: 'Battery first', order: ['sun', 'batt', 'wapda'], what: 'Sun, then battery. WAPDA comes on only when the battery is low.', title: 'Battery before WAPDA', ask: 'The house will run on sun and battery. WAPDA comes on only when the battery is low.' },
   solar: { name: 'Solar first', order: ['sun', 'wapda', 'batt'], what: 'Sun, then WAPDA. On most models the battery waits for load-shedding.', title: 'Sun first, then WAPDA', ask: 'On most models WAPDA comes on whenever the sun is not enough, so expect to use more of it than with Battery first.' },
+  feed: { name: 'Solar first, sell the spare', order: ['sun', 'wapda'], what: 'Sun, then WAPDA. Sun the house has no use for is sent to WAPDA.', title: 'Sun first, spare goes to WAPDA', ask: 'Spare sun will be sent to WAPDA. Use this only if your connection is approved for it (net metering).' },
   wapda: { name: 'WAPDA first', order: ['wapda', 'batt'], what: 'WAPDA runs the house. The battery is kept for load-shedding.', title: 'WAPDA before battery', ask: 'The house will run on WAPDA even when the battery is full, and your bill will go up. If WAPDA goes off, the battery takes over.' },
 };
 const CHARGE = { solaronly: 'Only the sun charges the battery', solar: 'The sun charges the battery first, then WAPDA', solarwapda: 'The sun and WAPDA charge the battery together', wapda: 'WAPDA charges the battery first' };
@@ -274,7 +290,7 @@ const PLAIN = [
   [/fault code record/, 'Keep a record of faults', '', 8],
   [/input voltage range/, 'How steady WAPDA must be', 'Wide accepts a rough supply and suits most homes. Narrow protects computers but leaves WAPDA more often.', 9],
 ];
-const OPTION = { enable: 'On', disable: 'Off', enabled: 'On', disabled: 'Off', apl: 'Wide (home appliances)', ups: 'Narrow (computers)', 'battery-load-utility': 'Fill the battery first, then run the house', 'load-battery-utility': 'Run the house first, then fill the battery' };
+const OPTION = { enable: 'On', disable: 'Off', enabled: 'On', disabled: 'Off', prohibited: 'Off', prohibit: 'Off', 'beeps off': 'Off', 'beeps on': 'On', 'timed off': 'Turns off after a while', 'always on': 'Always on', 'backlight on': 'Always on', 'backlight timing off': 'Turns off after a while', apl: 'Wide (home appliances)', ups: 'Narrow (computers)', 'battery-load-utility': 'Fill the battery first, then run the house', 'load-battery-utility': 'Run the house first, then fill the battery' };
 const plain = (c) => {
   if (c.kind === 'charge') return { title: 'What charges the battery', help: 'Charging from WAPDA adds to your bill.', rank: 0 };
   const hit = PLAIN.find(([re]) => re.test(c.name.toLowerCase()));
@@ -365,10 +381,10 @@ function renderInverter() {
   }
   $('power-block').hidden = $('readings-block').hidden = false;
   const c = power();
-  const rank = ['battery', 'solar', 'wapda'], at = (o) => (rank.includes(o.mode) ? rank.indexOf(o.mode) : 9);
+  const rank = ['battery', 'solar', 'feed', 'wapda'], at = (o) => (rank.includes(o.mode) ? rank.indexOf(o.mode) : 9);
   $('power').innerHTML = c && c.value === undefined ? c.options.map(skChoice).join('') : c ? [...c.options].sort((a, b) => at(a) - at(b)).map((o) => {
     const m = MODES[o.mode];
-    return `<button data-id="${esc(c.id)}" data-value="${esc(o.value)}" aria-pressed="${o.value === c.value}"${c.value === undefined ? ' disabled' : ''}><span class="order" aria-hidden="true">${(m?.order ?? []).map(icon).join('')}</span><b>${esc(optionName(c, o))}</b><span>${esc(m?.what ?? 'A mode of this model. See its manual.')}</span></button>`;
+    return `<button data-id="${esc(c.id)}" data-value="${esc(o.value)}" aria-pressed="${o.value === c.value}"${c.value === undefined ? ' disabled' : ''}><span class="order" aria-hidden="true">${(m?.order ?? []).map(icon).join('')}</span><b>${esc(optionName(c, o))}${c.options.filter((x) => x.mode === o.mode).length > 1 ? ` <small>${esc(o.label)}</small>` : ''}</b><span>${esc(m?.what ?? 'A mode of this model. See its manual.')}</span></button>`;
   }).join('') : `<p class="none">${inv.controls === null ? 'Knox did not answer. Try again in a minute.' : 'This inverter or account does not allow changes over the internet. Use the buttons on the inverter.'}</p>`;
   // Every other setting, sorted onto the page it belongs to. The demo can look but not change.
   for (const g of GROUPS) {
@@ -381,6 +397,7 @@ function renderInverter() {
     if (empty && g !== 'power') $(`set-${g}`).innerHTML = `<p class="none">${inv.controls === null ? 'Knox did not answer. Try again in a minute.' : 'This inverter has no settings of this kind that can be reached over the internet.'}</p>`;
   }
   $('faults').innerHTML = faultCards();
+  $('system-sum').textContent = plan?.system?.summary ?? '';
   $('device').innerHTML = [['Status', inv.device.online === null ? 'Unknown' : inv.device.online ? 'Online' : 'Offline'], ['Serial number', inv.device.serial], ['Wi-Fi plug', inv.device.plug], ['Plug firmware', inv.device.firmware]].filter(([, v]) => v).map(([k, v]) => row(k, v)).join('');
   $('readings').innerHTML = inv.readings.map((x) => row(x.name, `${x.value}${x.unit ? ` ${x.unit}` : ''}`)).join('');
 }
@@ -682,6 +699,19 @@ async function openSettings() {
     $('guess-note').textContent = `${exact.length ? `Filled in from your inverter: ${list(exact)}. ` : ''}${rough.length ? `Estimated from your last few days of readings: ${list(rough)}. Correct ${rough.length > 1 ? 'them' : 'it'} if you know the real size. ` : ''}Save to use ${exact.length + rough.length > 1 ? 'them' : 'it'}.`;
   } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); $('settings-msg').textContent = e.message; }
   f.classList.remove('loading');
+}
+// One tap from the headline: find the phone, store the rough area, fetch the forecast.
+function locateAndSave() {
+  const say = (t) => { $('lede').textContent = t; };
+  if (!navigator.geolocation) { say('This phone does not share its location with the app. Type your city in settings instead.'); return openSettings(); }
+  say('Finding where you are…');
+  navigator.geolocation.getCurrentPosition(async (p) => {
+    try {
+      const { suggested: _s, ...mine } = await api('/api/settings');
+      await api('/api/settings', { method: 'PUT', body: { ...mine, latitude: +p.coords.latitude.toFixed(2), longitude: +p.coords.longitude.toFixed(2) } });
+      await load(true);
+    } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); say(e.message); }
+  }, (e) => { say(e.code === 1 ? 'Location is blocked. Allow it for Knox Solar in your phone settings, or type your city in settings.' : 'Could not find your location. Type your city in settings instead.'); }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
 }
 // The phone's own position gives a better weather forecast than a city name. Only the rough area is kept.
 $('use-location').addEventListener('click', () => {

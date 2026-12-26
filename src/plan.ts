@@ -1,7 +1,7 @@
 /** Stitches inverter data + weather + settings into the single "plan" the dashboard shows. */
 import {
   Assessment, DayOutlook, DayReport, EnergySettings, HourForecast, Insight, Sample, SimHour, SolarWindow,
-  ReturnRule, analyzeDay, assess, calibrate, dailyOutlook, durationsH, freeSolarWindows, gridOf, hourlyLoadProfile, missingForPlanning,
+  DayWeather, Learned, PanelHealth, ReturnRule, analyzeDay, applyLearned, assess, dayYield, learnYield, panelHealth, skyOf, weatherOf, calibrate, dailyOutlook, durationsH, freeSolarWindows, gridOf, hourlyLoadProfile, missingForPlanning,
   recommendations, simulate, trimToAvoidGrid,
 } from './planner.js';
 import { Naive, dateStr, fmtFull, hourOf, nowNaive, startOfDay } from './naive.js';
@@ -12,9 +12,12 @@ import type { Outage } from './planner.js';
 import { LoadEvent, detectLoads } from './appliances.js';
 import { Action, Hero, REASON, buildActions, buildHero } from './voice.js';
 import { plainName, type InverterClient, type PlantInfo, type Readings } from './inverter.js';
+import type { SystemShape } from './readings.js';
 import type { WeatherProvider } from './weather.js';
 
 const SIM_HOURS = 36;
+/** Said when nothing tells the app where the house is. The app offers the phone's location in answer. */
+export const NO_PLACE = 'The app does not know where your house is yet.';
 const PLAN_TTL_S = 240;
 const FORECAST_TTL_S = 1800;
 
@@ -38,6 +41,8 @@ export interface DayDetail extends DaySummary {
   flow: Flow;
   /** Load-shedding that day; null when the inverter does not report it. */
   outages: Outage[] | null;
+  /** The weather that day, when the weather service still has it. */
+  weather: DayWeather | null;
 }
 
 export interface Money {
@@ -66,7 +71,16 @@ export interface Plan {
     /** Watts from WAPDA, and whether WAPDA is there at all (null: the inverter does not say). */
     gridW: number; gridUp: boolean | null; gridV: number | null;
     battV: number | null; chargeW: number | null; dischargeW: number | null; returnV: number | null;
+    /** Watts going back to WAPDA. */
+    exportW: number;
+    /** No battery and no house meter: only what the panels make is known. */
+    pvOnly: boolean;
+    /** The battery level is a guess from its voltage. */
+    battEst: boolean;
+    strings: number[] | null; phases: number[] | null;
   };
+  /** What kind of system this is, in one sentence, with the facts behind it. */
+  system: { summary: string; battery: boolean; strings: number; phases: number; canExport: boolean } | null;
   /** The inverter is online but sends nothing this app can read as power. */
   unreadable: boolean;
   /** Settings the app worked out by itself because nobody entered them. */
@@ -75,6 +89,12 @@ export interface Plan {
   watch: Watch;
   /** The week in a few lines: what goes well and what needs attention. */
   review: ReviewItem[];
+  /** Whether the panels give what they used to in the same sunshine. */
+  panels: PanelHealth;
+  /** The sky at this hour, from the weather service. */
+  weatherNow: { sky: string; tempC: number; cloudPct: number } | null;
+  /** How many past hours of real sunshine the forecast was learned from; 0 while it still uses the formula. */
+  learnedFrom: number;
   assessment: Assessment;
   calibration: number;
   today: DayReport;
@@ -98,6 +118,8 @@ export interface Watch {
   setup: Record<string, string>;
   /** Moves between battery and WAPDA in the last three hours. */
   swaps: number;
+  /** Panel output per unit of strong sunshine for recent days, to be remembered. */
+  yields: Array<[string, number]>;
 }
 const SETUP = ['batterybulkvoltage', 'batteryfloatvoltage', 'batteryrechargevoltage', 'backtodischargevoltage', 'batteryundervoltage', 'backtogridvoltage'];
 export function setupFrom(readings: Readings): Record<string, string> {
@@ -133,12 +155,15 @@ export interface PlanInputs {
   /** Sizes nobody entered, worked out from the inverter: used until the person sets their own. */
   assumed?: string[];
   rule?: ReturnRule | null;
+  /** Panel output per unit of sunshine on earlier days, kept between visits. */
+  perf?: Array<[string, number]>;
   faults?: Watch['faults'];
   setup?: Record<string, string>;
+  shape?: SystemShape | null;
 }
 
 /** Everything the app shows about one day of samples. */
-export function dayDetail(d: Sample[], s: EnergySettings, date: string): DayDetail {
+export function dayDetail(d: Sample[], s: EnergySettings, date: string, fc: HourForecast[] | null = null): DayDetail {
   const r = analyzeDay(d, s, date);
   return {
     date, samples: r.samples, solarKwh: r.solarKwh, loadKwh: r.loadKwh, gridKwh: r.gridKwhEst,
@@ -149,6 +174,7 @@ export function dayDetail(d: Sample[], s: EnergySettings, date: string): DayDeta
     loads: detectLoads(d).slice(0, 5),
     flow: sumFlow(d, durationsH(d)),
     outages: r.outages,
+    weather: fc ? weatherOf(fc, date) : null,
   };
 }
 
@@ -173,25 +199,44 @@ export function composePlan(i: PlanInputs): Plan {
     recs.push({ level: 'warn', text: `Inverter data is ${ageMin} min old. The portal may be delayed, so live advice could be out of date.` });
   }
 
-  const needsSetup = missingForPlanning(s);
+  // A system without a battery needs no battery size.
+  const pvOnly = !!(i.shape ? !i.shape.battery : i.live?.pvOnly);
+  const needsSetup = missingForPlanning(s).filter((k) => !(pvOnly && k === 'batteryKwh'));
   // Newest first; recent days count more towards "what you normally use".
   const days = [today, i.yesterday, i.dayBefore, ...(i.older ?? [])];
   const profile = hourlyLoadProfile(days, days.map((_, k) => Math.max(0.3, 1 - 0.12 * k)));
   let sim: SimHour[] = [], windows: SolarWindow[] = [], outlook: DayOutlook[] = [];
   let calib = 1;
+  let learned: Learned | null = null;
   let trimW: number | null = null;
   if (needsSetup.length === 0 && i.forecast) {
-    calib = calibrate(days, i.forecast, s, i.now);
-    sim = simulate(i.now, latest?.battPct ?? 50, i.forecast, profile, calib, s, SIM_HOURS, i.rule ?? null);
-    trimW = trimToAvoidGrid(i.now, latest?.battPct ?? 50, i.forecast, profile, calib, s, sim, i.rule ?? null);
+    // What these panels gave in past sunshine beats any formula; the formula is the fallback for the first days.
+    learned = learnYield(days, i.forecast, i.now);
+    const fc = learned.overall !== null ? applyLearned(i.forecast, learned, s) : i.forecast;
+    calib = learned.overall !== null ? 1 : calibrate(days, i.forecast, s, i.now);
+    sim = simulate(i.now, latest?.battPct ?? 50, fc, profile, calib, s, SIM_HOURS, i.rule ?? null);
+    trimW = trimToAvoidGrid(i.now, latest?.battPct ?? 50, fc, profile, calib, s, sim, i.rule ?? null);
     windows = freeSolarWindows(sim);
-    outlook = dailyOutlook(i.forecast.filter((f) => f.time >= startOfDay(i.now)), profile, calib, s);
+    outlook = dailyOutlook(fc.filter((f) => f.time >= startOfDay(i.now)), profile, calib, s);
+    // "A day like last Friday": the recent day whose sunshine was closest, if one is close.
+    const past = days.map((d, k) => ({ date: dateStr(i.now - k * 86400), w: weatherOf(i.forecast!, dateStr(i.now - k * 86400)), kwh: analyzeDay(d, s, '').solarKwh, n: d.length })).filter((x, k) => k > 0 && x.w && x.n >= 150);
+    for (const o of outlook) {
+      o.weather = weatherOf(i.forecast, o.date);
+      const sun = o.weather?.sunKwhM2;
+      const near = sun ? past.map((x) => ({ x, gap: Math.abs(x.w!.sunKwhM2 - sun) / sun })).sort((a, b) => a.gap - b.gap)[0] : undefined;
+      if (near && near.gap <= 0.12) o.like = { date: near.x.date, solarKwh: near.x.kwh };
+    }
     recs.push(...recommendations(sim, windows, outlook, s, calib, i.now));
   }
 
-  const details: DayDetail[] = days.map((d, k) => dayDetail(d, s, dateStr(i.now - k * 86400))).reverse();
+  const details: DayDetail[] = days.map((d, k) => dayDetail(d, s, dateStr(i.now - k * 86400), i.forecast)).reverse();
+  // Panel output per unit of strong sunshine, day by day: the record that shows dust building up.
+  const yields = i.forecast ? days.map((d, k) => [dateStr(i.now - k * 86400), dayYield(d, i.forecast!)] as const).filter((x): x is readonly [string, number] => x[1] !== null && x[0] !== todayDate).map(([d, v]) => [d, v] as [string, number]) : [];
+  const known = new Map<string, number>([...(i.perf ?? []), ...yields]);
+  const panels = panelHealth([...known]);
+  const nowHour = i.forecast?.find((f) => f.time === Math.floor(i.now / 3600) * 3600) ?? null;
   const week: DaySummary[] = details.map(({ hours: _h, wapda: _w, loads: _l, flow: _f, outages: _o, ...d }) => d);
-  const review = buildReview(days.map((d, k) => ({ report: analyzeDay(d, s, dateStr(i.now - k * 86400)), loads: detectLoads(d) })).reverse(), s, i.faults ?? null, i.now);
+  const review = buildReview(days.map((d, k) => ({ report: analyzeDay(d, s, dateStr(i.now - k * 86400)), loads: pvOnly ? [] : detectLoads(d) })).reverse(), s, i.faults ?? null, i.now, pvOnly, details.reduce((a, d) => a + d.flow.sunToWapda, 0), panels);
 
   let money: Money | null = null;
   if (s.tariffPerKwh > 0) {
@@ -210,8 +255,8 @@ export function composePlan(i: PlanInputs): Plan {
     };
   }
 
-  const bigToday = detectLoads(today).slice(0, 6);
-  const bigYest = detectLoads(i.yesterday).slice(0, 6);
+  const bigToday = pvOnly ? [] : detectLoads(today).slice(0, 6);
+  const bigYest = pvOnly ? [] : detectLoads(i.yesterday).slice(0, 6);
   // The most useful sentence: the biggest load that ran mostly on WAPDA.
   const costly = bigToday.find((e) => e.onGridPct >= 50 && e.kwh >= 0.4);
   if (costly) {
@@ -231,10 +276,11 @@ export function composePlan(i: PlanInputs): Plan {
       battPct: latest.battPct, loadPct: latest.loadPct, onBattery: latest.onBattery, overLimit, flow: flowOf(latest),
       gridW: Math.round(gridOf(latest)), gridUp: latest.gridV === null ? null : latest.gridV >= 100, gridV: latest.gridV,
       battV: latest.battV ?? null, chargeW: latest.chargeW ?? null, dischargeW: latest.dischargeW ?? null, returnV: latest.returnV ?? null,
+      exportW: Math.round(latest.exportW ?? 0), pvOnly: !!latest.pvOnly, battEst: !!latest.battEst, strings: latest.strings ?? null, phases: latest.phases ?? null,
     } : null;
   const voice = { now: i.now, latest: liveOut, today: todayRep, yesterday: yesterdayRep, hours: sim, trimW, unreadable: !liveOut && !!i.unreadable };
 
-  const actions = buildActions({ ...voice, settings: s, windows, outlook, calibration: calib, usualW: latest && days.some((d) => d.length > 100) ? profile[hourOf(latest.ts)] : null, costly: costly ?? null });
+  const actions = buildActions({ ...voice, settings: s, windows, outlook, calibration: learned?.overall != null && !(i.assumed ?? []).includes('panelKw') && s.panelKw > 0 ? learned.overall / (s.panelKw * s.performanceRatio) : 1, usualW: latest && days.some((d) => d.length > 100) ? profile[hourOf(latest.ts)] : null, costly: costly ?? null });
   const guessed = (i.assumed ?? []).filter((k) => k !== 'inverterKw');
   if (guessed.length) {
     const what = [guessed.includes('panelKw') && `${s.panelKw} kW of panels`, guessed.includes('batteryKwh') && `a ${s.batteryKwh} kWh battery`].filter(Boolean).join(' and ');
@@ -250,10 +296,15 @@ export function composePlan(i: PlanInputs): Plan {
     latest: liveOut,
     unreadable: !liveOut && !!i.unreadable,
     assumed: i.assumed ?? [],
+    system: i.shape ? { ...i.shape, summary: describe(i.shape, s) } : null,
     review,
-    watch: { faults: i.faults ?? null, setup: i.setup ?? {}, swaps: countSwaps([...i.yesterday, ...today], i.now - 3 * 3600) },
+    watch: { faults: i.faults ?? null, setup: i.setup ?? {}, swaps: countSwaps([...i.yesterday, ...today], i.now - 3 * 3600), yields },
+    panels,
+    weatherNow: nowHour ? { sky: skyOf([nowHour]), tempC: Math.round(nowHour.tempC), cloudPct: Math.round(nowHour.cloudPct) } : null,
+    learnedFrom: learned?.overall != null ? learned.points : 0,
     assessment: assess(latest, sim, s, profile, i.now, trimW),
-    calibration: Math.round(calib * 100) / 100,
+    // Real output against the size and efficiency in settings: learned from past sunshine once there is enough of it.
+    calibration: Math.round((learned?.overall != null && s.panelKw > 0 ? Math.min(1.6, Math.max(0.3, learned.overall / (s.panelKw * s.performanceRatio))) : calib) * 100) / 100,
     today: todayRep,
     yesterday: yesterdayRep,
     forecast: { hours: sim, windows, outlook },
@@ -286,6 +337,16 @@ export function voltageRule(s: EnergySettings, days: Sample[][], latest: Sample 
   return { settings, rule: { returnPct, locked: !last.onBattery && last.battV != null && last.battV < last.returnV } };
 }
 
+/** The system in one sentence. */
+export function describe(shape: SystemShape, s: EnergySettings): string {
+  const size = s.inverterKw > 0 ? `${s.inverterKw} kW ` : '';
+  const parts = [`A ${size}inverter ${shape.battery ? 'with a battery' : 'without a battery'}`];
+  if (shape.strings > 1) parts.push(`${shape.strings} strings of panels`);
+  if (shape.phases === 3) parts.push('three-phase');
+  const tail = !shape.battery ? ' What the house does not use goes to WAPDA; the app sees what the panels make, not what the house uses.' : shape.canExport ? ' It can send spare power back to WAPDA.' : '';
+  return `${parts.join(', ')}.${tail}`;
+}
+
 /** Fills sizes nobody entered from what the inverter reports and from its readings. */
 export function withGuesses(s: EnergySettings, g: Suggested): { settings: EnergySettings; assumed: string[] } {
   const out = { ...s }, assumed: string[] = [];
@@ -297,6 +358,8 @@ export interface PlanDeps {
   inverter: InverterClient;
   weather: WeatherProvider;
   getSettings: () => EnergySettings;
+  /** Panel output per unit of sunshine on earlier days. */
+  perf?: () => Array<[string, number]>;
   now?: () => Naive;
   nowS?: () => number;
 }
@@ -325,12 +388,24 @@ export class PlanService {
       return { lat: s.latitude, lon: s.longitude, label: s.city || `${s.latitude.toFixed(3)}, ${s.longitude.toFixed(3)}` };
     }
     if (s.city) { const g = await this.d.weather.geocode(s.city); return { ...g, label: s.city }; }
-    if (plant.lat !== null && plant.lon !== null) return { lat: plant.lat, lon: plant.lon, label: 'plant location' };
+    if (plant.lat !== null && plant.lon !== null && this.believable(plant)) return { lat: plant.lat, lon: plant.lon, label: 'plant location' };
     for (const name of [plant.city, plant.province]) {
       if (!name) continue;
       try { const g = await this.d.weather.geocode(name); return { ...g, label: name }; } catch { /* try next */ }
     }
-    throw new Error('Set your city (or latitude/longitude) in Planner settings to get a weather forecast.');
+    throw new Error(NO_PLACE);
+  }
+
+  /**
+   * The map position stored with a plant is often never set: the platform then reports its own default, in Beijing.
+   * A position is believed only if it is not that default and it lies roughly where the house's clock says it is.
+   */
+  private believable(plant: PlantInfo): boolean {
+    const lat = plant.lat!, lon = plant.lon!;
+    if (Math.abs(lat - 39.9) < 0.3 && Math.abs(lon - 116.4) < 0.3 && !/china|中国/i.test(plant.country)) return false;
+    const offsetH = (this.nowN() - this.nowS()) / 3600; // local clock minus universal time
+    if (Math.abs(offsetH) <= 14 && Math.abs(lon - offsetH * 15) > 35) return false;
+    return true;
   }
 
   private async forecast(lat: number, lon: number): Promise<HourForecast[]> {
@@ -368,7 +443,7 @@ export class PlanService {
     }
 
     const plan = composePlan({
-      settings, now, assumed, rule, faults: await faultsP, setup: liveR.status === 'fulfilled' ? setupFrom(liveR.value.readings) : {},
+      settings, now, assumed, rule, perf: this.d.perf?.() ?? [], shape: liveR.status === 'fulfilled' ? liveR.value.shape : null, faults: await faultsP, setup: liveR.status === 'fulfilled' ? setupFrom(liveR.value.readings) : {},
       today: t0.value,
       yesterday: t1.status === 'fulfilled' ? t1.value : [],
       dayBefore: t2.status === 'fulfilled' ? t2.value : [],

@@ -2,7 +2,9 @@
 import { Transport, ApiError, LoginRefused } from './transport.js';
 import type { Sample } from './planner.js';
 import { Control, explainRefusal, matchOption, parseControls } from './controls.js';
-import { Naive, nowNaive, parseNaive, dateStr } from './naive.js';
+import { Naive, nowNaive, dateStr } from './naive.js';
+import { Entry, SystemShape, interpret, plainName, shapeOf } from './readings.js';
+export { plainName } from './readings.js';
 
 export interface Reading { value: string; unit: string }
 export type Readings = Record<string, Reading>;
@@ -19,6 +21,8 @@ export interface PlantInfo {
 
 export interface Live {
   sample: Sample | null;
+  /** What kind of system the readings describe. */
+  shape: SystemShape | null;
   readings: Readings;
   /** Timestamp reported by the data logger. */
   ts: Naive | null;
@@ -42,79 +46,18 @@ function numOrNull(v: unknown): number | null {
   return null;
 }
 
-/** Loggers now and then send a garbled value such as 538%. */
-const pct = (v: number | null) => (v !== null && v >= 0 && v <= 100 ? v : null);
-
-/** Models name the same reading differently ("AC Output Active Power", "AC output active power"): compare without case or spacing. */
-export const plainName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
-const MODE_FIELDS = ['model', 'operatingmode', 'operationmode', 'workingmode', 'workmode', 'workstate', 'workingstate', 'invertermode'];
-
-/**
- * Shared by live + history: plain field name → Sample.
- *
- * Some models say which mode they are in ("Line Mode", "Battery Mode"). Others, like the 6.2 kW hybrid, mix sun, battery and
- * WAPDA at the same moment and only report the powers; there WAPDA is whatever the sun and the battery do not explain.
- */
-function toSample(get: (plain: string) => unknown): Sample | null {
-  const ts = parseNaive(String(get('timestamp') ?? ''));
-  if (ts === null) return null;
-  const num = (...names: string[]) => { for (const n of names) { const v = numOrNull(get(n)); if (v !== null) return v; } return null; };
-  let pv: number | null = null;
-  for (const k of [1, 2, 3]) {
-    const v = num(`pv${k}inputpower`, `pv${k}chargingpower`, `pv${k}chargerpower`, `pv${k}power`);
-    if (v !== null) pv = (pv ?? 0) + Math.max(0, v);
-  }
-  pv ??= num('pvinputpower', 'pvpower', 'totalpvpower', 'pvtotalpower', 'pvchargingpower', 'pvchargepower', 'solarpower');
-  const load = num('acoutputactivepower', 'outputactivepower', 'totaloutputactivepower', 'loadactivepower', 'loadpower', 'outputpower');
-  if (load === null && pv === null) return null; // a model this app cannot read
-  const pvW = Math.max(0, pv ?? 0), loadW = Math.max(0, load ?? 0);
-
-  let mode: 'grid' | 'own' | null = null;
-  for (const n of MODE_FIELDS) {
-    const v = String(get(n) ?? '').toLowerCase();
-    if (!v || (n === 'model' && !v.includes('mode'))) continue; // "Model" is a product name on some inverters
-    mode = /hybrid/.test(v) ? null : /off.?grid|batt|invert|solar|pv/.test(v) ? 'own' : /line|mains|grid|utility|bypass/.test(v) ? 'grid' : null;
-    break;
-  }
-  const volts = num('batteryvoltage'), chargeA = num('batterychargingcurrent', 'batterychargecurrent'), dischargeA = num('batterydischargingcurrent', 'batterydischargecurrent');
-  const chargeW = volts !== null && chargeA !== null ? Math.round(volts * Math.max(0, chargeA)) : null;
-  const dischargeW = volts !== null && dischargeA !== null ? Math.round(volts * Math.max(0, dischargeA)) : null;
-  const gridV = num('gridvoltage', 'mainsvoltage', 'utilityvoltage', 'acinputvoltage');
-  const returnV = num('backtodischargevoltage', 'batteryredischargevoltage'), leaveV = num('batteryrechargevoltage', 'backtogridvoltage', 'backtoutilityvoltage');
-  const s: Sample = {
-    ts, pvW, loadW,
-    battPct: pct(num('batterycapacity', 'batterysoc', 'batterypercentage', 'batterylevel')),
-    loadPct: num('outputloadpercent', 'loadpercent', 'loadpercentage'),
-    gridV,
-    onBattery: mode !== 'grid',
-    ...(chargeW !== null ? { chargeW } : {}), ...(dischargeW !== null ? { dischargeW } : {}),
-    ...(volts !== null ? { battV: volts } : {}), ...(returnV !== null && returnV > 0 ? { returnV } : {}), ...(leaveV !== null && leaveV > 0 ? { leaveV } : {}),
-  };
-  if (mode === null) {
-    let gridW = 0;
-    // Whole amps and conversion losses make small gaps meaningless.
-    if ((gridV === null || gridV >= 100) && chargeW !== null && dischargeW !== null) {
-      const need = loadW + chargeW, gap = need - pvW - dischargeW;
-      if (gap > Math.max(60, 0.12 * need)) gridW = Math.round(gap);
-    }
-    s.gridW = gridW; s.onBattery = gridW === 0;
-  }
-  return s;
-}
-
 /** `queryDeviceDataOneDay`: { title:[{title,unit}], row:[{field:[...]}] } → sorted, de-duplicated samples. */
 export function parseHistory(raw: any): Sample[] {
   const titles: any[] = raw?.title;
   const rows: any[] = raw?.row;
   if (!Array.isArray(titles) || !Array.isArray(rows)) return [];
-  const idx = new Map<string, number>();
-  titles.forEach((t, i) => { const n = typeof t === 'string' ? t : t?.title; if (typeof n === 'string' && !idx.has(plainName(n))) idx.set(plainName(n), i); });
-  if (!idx.has('timestamp')) return [];
+  const cols = titles.map((t) => ({ name: plainName(String((typeof t === 'string' ? t : t?.title) ?? '')), unit: String(t?.unit ?? '') }));
+  if (!cols.some((c) => c.name === 'timestamp')) return [];
   const out: Sample[] = [];
   for (const r of rows) {
     const f = r?.field;
     if (!Array.isArray(f)) continue;
-    const s = toSample((name) => { const i = idx.get(name); return i === undefined ? undefined : f[i]; });
+    const s = interpret(cols.map((c, i): Entry => ({ name: c.name, unit: c.unit, text: String(f[i] ?? '') })).filter((e) => e.name));
     if (s) out.push(s);
   }
   out.sort((a, b) => a.ts - b.ts);
@@ -122,7 +65,7 @@ export function parseHistory(raw: any): Sample[] {
 }
 
 /** `queryDeviceLastData` comes as [{title,val,unit}] on some firmwares and {title:[],field:[]} on others. */
-export function parseLive(raw: any): Live {
+export function parseLive(raw: any, now: Naive | null = null): Live {
   const readings: Readings = {};
   if (Array.isArray(raw)) {
     for (const it of raw) {
@@ -137,10 +80,9 @@ export function parseLive(raw: any): Live {
       }
     });
   }
-  const plain = new Map<string, string>();
-  for (const [name, r] of Object.entries(readings)) if (!plain.has(plainName(name))) plain.set(plainName(name), r.value);
-  const sample = toSample((n) => plain.get(n));
-  return { sample, readings, ts: sample?.ts ?? null };
+  const entries: Entry[] = Object.entries(readings).map(([name, r]) => ({ name: plainName(name), text: r.value, unit: r.unit }));
+  const sample = interpret(entries, entries.length ? now : null);
+  return { sample, readings, ts: sample?.ts ?? null, shape: entries.length ? shapeOf(entries) : null };
 }
 
 function plantFrom(p: any): PlantInfo {
@@ -237,7 +179,7 @@ export class InverterClient {
     const glance = (pn: string, d: any): Promise<DeviceNow | null> => {
       if (budget-- <= 0) return Promise.resolve(null);
       const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
-      return this.cached(`now:${keyOf(pn, d)}`, LIVE_TTL_S, async () => parseLive(await this.t.call('queryDeviceLastData', { pn, devcode: s(d.devcode), sn: s(d.sn), devaddr: s(d.devaddr) })).sample)
+      return this.cached(`now:${keyOf(pn, d)}`, LIVE_TTL_S, async () => parseLive(await this.t.call('queryDeviceLastData', { pn, devcode: s(d.devcode), sn: s(d.sn), devaddr: s(d.devaddr) }), this.nowN()).sample)
         .then((x) => (x ? { battPct: x.battPct, pvW: Math.round(x.pvW), loadW: Math.round(x.loadW), gridW: Math.round(x.gridW ?? (x.onBattery ? 0 : x.loadW)), source: !x.onBattery ? 'wapda' as const : x.pvW >= x.loadW && x.pvW > 15 ? 'solar' as const : 'battery' as const, ageMin: Math.max(0, Math.round((this.nowN() - x.ts) / 60)) } : null), (e) => { if (e instanceof LoginRefused) throw e; return null; });
     };
     return Promise.all(tree.map(async (t) => ({
@@ -296,7 +238,7 @@ export class InverterClient {
     // Check sooner when the logger is overdue (it reports every 5 minutes).
     const last = this.cache.get('live')?.v as Live | undefined;
     const overdue = last?.ts != null && this.nowN() - last.ts > COLLECTOR_INTERVAL_S;
-    return this.cached('live', overdue ? STALE_LIVE_TTL_S : LIVE_TTL_S, async () => parseLive(await this.t.call('queryDeviceLastData', InverterClient.dev(c))));
+    return this.cached('live', overdue ? STALE_LIVE_TTL_S : LIVE_TTL_S, async () => parseLive(await this.t.call('queryDeviceLastData', InverterClient.dev(c)), this.nowN()));
   }
 
   /** One calendar day of samples. Today is refreshed every few minutes; past days are cached for hours. */

@@ -30,6 +30,9 @@ An Android app and website for homes with a Knox hybrid inverter.
 - **Reviews your week:** what is going well and what needs attention, in plain sentences.
 - **Watches the inverter for you:** new faults, a setting somebody changed, a charged battery being held back, the inverter flipping between battery and WAPDA, and battery voltage outside its limits.
 - **Sets itself up:** reads the inverter's size, and estimates panel and battery size from your readings until you enter the real ones.
+- **Works with many kinds of inverter:** battery hybrids, off-grid units, two or three strings of panels, three-phase units, inverters with no battery, and systems that sell spare power to the grid. Each sees only what applies to it.
+- **Learns your panels:** the sun forecast is built from what your own panels gave in past sunshine, hour by hour, and each day is shown with its weather.
+- **Notices dirty panels:** when they give less than they used to in the same sunshine, three days running, it says so.
 - **Understands hybrids that mix sources,** where sun, battery and WAPDA run the house at the same moment.
 - **Has a home-screen widget** with big pictures: a sun, a battery or an electricity tower, plus the battery percentage.
 
@@ -144,6 +147,6 @@ In Xcode, choose your team under Signing, pick a phone or simulator, and press R
 
 ## Credits
 
-How to talk to the Knox service was learned from [knoxhybrid-monitor](https://github.com/BrAtUkA/knoxhybrid-monitor) (MIT), the [ShineMonitor API documentation](https://api.shinemonitor.com/en/chapter1/quickstart.html) and [ha-dessmonitor](https://github.com/andreas-glaser/ha-dessmonitor) (MIT). Weather by [Open-Meteo](https://open-meteo.com). Typeface: Anek Latin by Ek Type (SIL Open Font License).
+How to talk to the Knox service was learned from [knoxhybrid-monitor](https://github.com/BrAtUkA/knoxhybrid-monitor) (MIT), the [ShineMonitor API documentation](https://api.shinemonitor.com/en/chapter1/quickstart.html) and [ha-dessmonitor](https://github.com/andreas-glaser/ha-dessmonitor) (MIT), whose recorded readings of about thirty inverter models are used to test the reader (`src/models.test-data.ts`). Weather by [Open-Meteo](https://open-meteo.com). Typeface: Anek Latin by Ek Type (SIL Open Font License).
 
 [MIT License](LICENSE)

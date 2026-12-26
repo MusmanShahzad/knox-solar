@@ -225,3 +225,82 @@ test('devices in awkward accounts: empty plugs, offline plugs, several plants, a
   assert.equal((await many.devices())[0].plugs.length, 12);
   assert.ok(asked.filter((a) => a === 'queryCollectorDevices').length <= 13, 'twelve for the list, one to find the inverter in use');
 });
+
+test('the forecast learns what these panels really give, and names the weather like a weather app', async () => {
+  const { applyLearned, dayYield, learnYield, panelHealth, parseOpenMeteo, skyOf, weatherOf } = await import('./planner.js');
+  const hour = (code: number, cloudPct: number) => ({ time: 0, radiationWm2: 300, cloudPct, tempC: 12, code });
+  assert.equal(skyOf(Array(10).fill(hour(0, 5))), 'Sunny');
+  assert.equal(skyOf(Array(10).fill(hour(2, 35))), 'Mostly sunny');
+  assert.equal(skyOf(Array(10).fill(hour(3, 85))), 'Cloudy');
+  assert.equal(skyOf([...Array(8).fill(hour(1, 30)), hour(61, 60), hour(80, 60)]), 'Sun with a chance of rain');
+  assert.equal(skyOf([...Array(4).fill(hour(3, 90)), ...Array(6).fill(hour(63, 95))]), 'Rain');
+  assert.equal(skyOf([...Array(3).fill(hour(45, 100)), ...Array(8).fill(hour(0, 10))]), 'Mostly sunny, fog at first');
+  assert.equal(skyOf(Array(10).fill({ time: 0, radiationWm2: 300, cloudPct: 10, tempC: 12 })), 'Sunny', 'works from cloud cover alone');
+  const parsed = parseOpenMeteo({ hourly: { time: ['2026-12-25T10:00', '2026-12-25T11:00'], shortwave_radiation: [300, 400], cloud_cover: [20, 30], temperature_2m: [10, 12], weather_code: [1, 61], precipitation_probability: [0, 40] } });
+  assert.deepEqual(parsed.map((h) => [h.code, h.rainPct]), [[1, 0], [61, 40]]);
+
+  // A week on a roof that gives little in the morning and full power after noon: a formula cannot know that; history can.
+  const day0 = n('2026-12-18 00:00:00'), fc = Array.from({ length: 24 * 10 }, (_, k) => { const h = k % 24, sun = h >= 8 && h <= 16 ? 600 : 0; return { time: day0 + k * 3600, radiationWm2: sun, cloudPct: 10, tempC: 15, code: 0, rainPct: 5 }; });
+  const gives = (h: number) => (h < 12 ? 1.5 : 4.0); // watts per W/m²
+  const days = [0, 1, 2, 3, 4, 5, 6].map((d) => Array.from({ length: 288 }, (_, k) => { const ts = day0 + d * 86400 + k * 300, h = Math.floor(k / 12), sun = h >= 8 && h <= 16; return { ts, pvW: sun ? 600 * gives(h) : 0, loadW: 300, battPct: 60, loadPct: null, gridV: 230, onBattery: true, chargeW: sun ? 500 : 0, dischargeW: 0 }; })).reverse();
+  const now = day0 + 7 * 86400 + 6 * 3600, learned = learnYield(days, fc, now), s = settings({ panelKw: 5, performanceRatio: 0.75 });
+  assert.ok(learned.points >= 40 && Math.abs(learned.perHour[9]! - 1.5) < 0.01 && Math.abs(learned.perHour[14]! - 4) < 0.01);
+  const ahead = applyLearned(fc, learned, s).filter((f) => f.time >= now);
+  const at = (h: number) => 5 * 0.75 * ahead.find((f) => hourOf2(f.time) === h)!.radiationWm2;
+  assert.deepEqual([Math.round(at(9)), Math.round(at(14))], [900, 2400], 'the forecast follows the roof, not the formula');
+  // Hours when a full battery held the panels back teach nothing.
+  const full = days.map((d) => d.map((p) => ({ ...p, battPct: 100, chargeW: 0, pvW: 300 })));
+  assert.equal(learnYield(full, fc, now).overall, null);
+  assert.equal(dayYield(full[0], fc), null);
+  assert.ok(Math.abs(dayYield(days[0], fc)! - 4) < 0.01 || Math.abs(dayYield(days[0], fc)! - 1.5) < 0.01);
+  const w = weatherOf(fc, '2026-12-20')!;
+  assert.deepEqual([w.sky, w.tMax, w.rainPct, w.sunKwhM2], ['Sunny', 15, 5, 5.4]);
+
+  // Panels against their own past: three poor days in a row after good weeks mean dust; one does not.
+  const hist = (vals: number[]) => vals.map((v, k) => [`2026-11-${String(k + 1).padStart(2, '0')}`, v] as [string, number]);
+  assert.deepEqual(panelHealth(hist([4, 4.1, 3.9, 4])), { days: 4, recent: null, usual: null, dropPct: null }, 'too little history says nothing');
+  assert.equal(panelHealth(hist([4, 4.1, 3.9, 4, 4.2, 3.8, 4, 4.1, 3.2, 3.1, 3.0])).dropPct, 25);
+  assert.equal(panelHealth(hist([4, 4.1, 3.9, 4, 4.2, 3.8, 4, 4.1, 4.0, 3.0, 4.1])).dropPct, 0);
+
+  // The record is kept between checks, and a real drop raises one alert.
+  const { AlertCenter } = await import('./alerts.js');
+  const base = composePlan({ settings: settings(), now: n('2026-12-25 13:00:00'), today: [], yesterday: [], dayBefore: [], live: null, forecast: null, location: null, weatherError: null, perf: hist([4, 4.1, 3.9, 4, 4.2, 3.8, 4, 4.1, 3.2, 3.1, 3.0]) });
+  assert.equal(base.panels.dropPct, 25);
+  const { buildReview } = await import('./review.js'), { analyzeDay } = await import('./planner.js');
+  const lit = history(...Array.from({ length: 150 }, (_, k) => { const m = 8 * 60 + k * 4; return row(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 236, 2000, 0, 51, 80, 0, 30, 300); }));
+  const said = buildReview([{ report: analyzeDay(lit, settings(), '2026-12-25'), loads: [] }], settings(), [], n('2026-12-25 20:00:00'), false, 0, base.panels);
+  assert.ok(said.some((r) => !r.good && /25% less than they used to/.test(r.title)));
+  assert.ok(buildReview([{ report: analyzeDay(lit, settings(), '2026-12-25'), loads: [] }], settings(), [], n('2026-12-25 20:00:00'), false, 0, { days: 12, recent: 4, usual: 4, dropPct: 0 }).some((r) => r.good && /giving what they usually do/.test(r.title)));
+  const center = new AlertCenter(), fired = await center.process({ ...base, watch: { ...base.watch, yields: [['2026-12-24', 3.05]] } }, n('2026-12-25 13:00:00'));
+  assert.deepEqual(fired.filter((e) => e.key === 'panels-dull').map((e) => e.title), ['Your panels may need cleaning']);
+  const kept = new AlertCenter(); kept.import(JSON.parse(JSON.stringify(center.export())));
+  assert.deepEqual(kept.yields(), [['2026-12-24', 3.05]]);
+});
+const hourOf2 = (t: number) => new Date(t * 1000).getUTCHours();
+
+test('a plant position that cannot be right is not used for the weather', async () => {
+  const { PlanService, NO_PLACE } = await import('./plan.js'), { MockWeather } = await import('./mock.js');
+  const utc = Date.UTC(2026, 11, 17, 10, 20) / 1000, local = () => n('2026-12-17 15:20:00'); // a house on Pakistan time
+  const asked: Array<[number, number]> = [];
+  const make = (plant: Record<string, unknown>, s = settings()) => {
+    const t = new MockTransport(local), wx = new MockWeather(t.world);
+    const inv = new InverterClient({ call: async (a, p) => { const r = await t.call(a, p); if (a === 'queryPlants') Object.assign(r.plant[0], plant); return r; } }, () => utc, local);
+    return new PlanService({ inverter: inv, weather: { forecast: async (lat, lon) => { asked.push([lat, lon]); return wx.forecast(); }, geocode: () => wx.geocode() }, getSettings: () => s, now: local, nowS: () => utc });
+  };
+  // The platform's default position, in Beijing, on a plant with no address.
+  let p = await make({ lat: 39.9042, lon: 116.4074, address: {} }).plan();
+  assert.deepEqual([p.location, p.weatherError, p.forecast.hours.length], [null, NO_PLACE, 0]);
+  assert.equal(asked.length, 0, 'no weather was fetched for the wrong place');
+  // A position half a world away from the house's clock.
+  p = await make({ lat: 40.7, lon: -74.0, address: {} }).plan();
+  assert.equal(p.weatherError, NO_PLACE);
+  // A position that fits the clock is used.
+  p = await make({ lat: 33.7, lon: 73.1, address: {} }).plan();
+  assert.deepEqual([p.location?.label, asked.at(-1)], ['plant location', [33.7, 73.1]]);
+  // What the person set always wins, and a plant really in Beijing is believed.
+  p = await make({ lat: 39.9042, lon: 116.4074, address: {} }, settings({ latitude: 33.68, longitude: 73.05 })).plan();
+  assert.deepEqual(asked.at(-1), [33.68, 73.05]);
+  const bj = () => n('2026-12-17 18:20:00'), t2 = new MockTransport(bj);
+  const china = new PlanService({ inverter: new InverterClient({ call: async (a, q) => { const r = await t2.call(a, q); if (a === 'queryPlants') Object.assign(r.plant[0], { lat: 39.9042, lon: 116.4074, address: { country: 'China' } }); return r; } }, () => utc, bj), weather: new MockWeather(t2.world), getSettings: () => settings(), now: bj, nowS: () => utc });
+  assert.equal((await china.plan()).location?.label, 'plant location');
+});

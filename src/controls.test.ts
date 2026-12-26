@@ -17,7 +17,7 @@ test('only harmless settings can be changed', () => {
   for (const [id, name, kind] of [
     ['bse_output_source_priority', 'Output Source Priority', 'power'], ['x', 'Output priority', 'power'], ['los_output_source_priority', 'Priority', 'power'],
     ['bat_charger_source_priority', 'Charger Source Priority', 'charge'], ['y', 'Charging priority', 'charge'], ['b', 'Buzzer alarm', 'comfort'],
-    ['a', 'Output source priority rating', null], ['a', 'Secondary Output Priority', null], ['a', 'Main Output Priority', null], ['a', 'Comeback utility mode voltage point (SBU priority)', null],
+    ['a', 'Output source priority rating', null], ['a', 'Secondary Output Priority', null], ['m', 'Main Output Priority', 'power'], ['bse_output_source_priority', 'Output source priority rating', 'power'], ['a', 'Comeback utility mode voltage point (SBU priority)', null],
     ['a', 'Battery type', null], ['a', 'Bulk charging voltage', null], ['a', 'Max Utility Charge Current', null], ['a', 'Output voltage', null], ['a', 'Restore defaults', null], ['shutdown', 'Remote shutdown', null],
   ] as const) assert.equal(kindOf(id, name), kind, name);
 });

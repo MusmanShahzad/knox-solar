@@ -77,6 +77,12 @@ export function buildHero(i: VoiceInput): Hero {
     const day = l.ts.slice(0, 10) === dateStr(i.now) ? '' : ' yesterday';
     return { state: 'stale', title: `No reading since ${clock(l.ts.slice(11, 16))}${day}`, body: "Check the inverter's Wi-Fi logger. Everything below is from that last reading." };
   }
+  if (l.pvOnly) return { state: 'free', title: l.pvW >= 30 ? `The panels are giving ${watts(l.pvW)}` : 'The panels are resting', body: 'This inverter has no battery and does not measure the house, so the app shows what the panels make.' };
+  const h = heroFor(i, l);
+  return l.exportW >= 50 && h.state === 'free' ? { ...h, body: `${h.body} Spare power, ${watts(l.exportW)}, is going to WAPDA.` } : h;
+}
+
+function heroFor(i: VoiceInput, l: NonNullable<Plan['latest']>): Hero {
   const batt = l.battPct === null ? null : Math.round(l.battPct);
   const dry = i.hours.find((h) => h.gridW >= 50);
 
