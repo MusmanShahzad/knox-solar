@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { flowOf } from './flow.js';
 import { InverterClient, parseHistory, parseLive } from './inverter.js';
 import { MockTransport } from './mock.js';
+import { ApiError } from './transport.js';
 import { composePlan, dayDetail } from './plan.js';
 import { n, settings } from './helpers.test-util.js';
 import { batteryKwhFrom, suggest } from './guess.js';
@@ -193,4 +194,34 @@ test('the weekly review says what goes well and what needs attention', async () 
   // A perfect day reads as good news only.
   const sunny = history(...Array.from({ length: 150 }, (_, k) => { const m = 8 * 60 + k * 4; return row(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 236, 2000, 0, 51, 95, 0, 30, 300); }));
   assert.ok(buildReview([{ report: analyzeDay(sunny, s, '2026-12-25'), loads: [] }], s, [], n('2026-12-25 20:00:00')).every((x) => x.good));
+});
+
+test('devices in awkward accounts: empty plugs, offline plugs, several plants, a plant that fails', async () => {
+  const plants = [{ pid: 1, name: 'Home' }, { pid: 2, name: 'Shop' }, { pid: 3, name: 'Broken' }, { pid: 4, name: 'Empty' }];
+  const asked: string[] = [];
+  const t = { call: async (a: string, p: Record<string, string | number> = {}) => {
+    asked.push(a);
+    if (a === 'queryPlants') return { plant: plants };
+    if (a === 'queryCollectors') {
+      if (p.plantid === '3') throw new ApiError('queryCollectors: ERR_SYSTEM');
+      return { collector: p.plantid === '1' ? [{ pn: 'A1', alias: 'Roof', status: 0 }, { pn: 'A2', status: 1 }, { pn: 'A3', alias: 'New', status: 0 }] : p.plantid === '2' ? [{ pn: 'B1', status: 0 }] : [] };
+    }
+    if (a === 'queryCollectorDevices') return p.pn === 'A3' ? { dev: [] } : p.pn === 'A2' ? null : { dev: [{ devcode: 2452, devaddr: 1, sn: `SN-${p.pn}` }, ...(p.pn === 'B1' ? [{ devcode: 2452, devaddr: 2, sn: 'SN-B1b' }] : [])] };
+    if (a === 'queryDeviceStatus') return { device: [{ status: 0 }] };
+    throw new ApiError(`unexpected ${a}`);
+  } };
+  let want = '';
+  const inv = new InverterClient(t, undefined, undefined, () => want), list = await inv.devices();
+  assert.deepEqual(list.map((p) => [p.name, p.plugs.map((g) => [g.plug, g.name, g.online, g.inverters.map((d) => d.serial + (d.current ? '*' : ''))])]), [
+    ['Home', [['A1', 'Roof', true, ['SN-A1*']], ['A2', '', false, []], ['A3', 'New', true, []]]],
+    ['Shop', [['B1', '', true, ['SN-B1', 'SN-B1b']]]], ['Broken', []], ['Empty', []],
+  ]);
+  want = list[1].plugs[0].inverters[1].key; inv.forget();
+  assert.deepEqual([(await inv.device()).serial, (await inv.plant()).name], ['SN-B1b', 'Shop'], 'an inverter on the second plant can be followed');
+  assert.deepEqual((await inv.devices())[1].plugs[0].inverters.map((d) => d.current), [false, true]);
+  // An installer's account with hundreds of plugs is not walked to the end.
+  asked.length = 0;
+  const many = new InverterClient({ call: async (a: string) => { asked.push(a); return a === 'queryPlants' ? { plant: [{ pid: 9, name: 'Installer' }] } : a === 'queryCollectors' ? { collector: Array.from({ length: 50 }, (_, k) => ({ pn: `P${k}`, status: 0 })) } : { dev: [] }; } });
+  assert.equal((await many.devices())[0].plugs.length, 12);
+  assert.ok(asked.filter((a) => a === 'queryCollectorDevices').length <= 13, 'twelve for the list, one to find the inverter in use');
 });

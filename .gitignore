@@ -12,5 +12,6 @@ dist/
 www/
 cloud/
 .vercel/
-android/
+/android/
+/ios/
 *.apk

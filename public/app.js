@@ -385,6 +385,7 @@ function renderPush() {
   let h = 'Phone alerts', body = '', buttons = '';
   if (session === 'demo') body = 'Sign in with your Knox account to get alerts for your own house.';
   else if (!isApp) body = 'Install the Android app to get alerts on your phone, even when it is closed.';
+  else if (!Push) body = 'Alerts while the app is closed are not available on iPhone yet. The list here still shows everything the inverter reported.';
   else if (!server) body = 'Waiting for the planner.';
   else if (!server.ready) { h = 'Phone alerts are off'; body = server.problem || "This server does not send phone alerts yet."; }
   else if (!phone?.enabled) { h = 'Phone alerts are off'; body = 'Turn them on to hear from your inverter even when this app is closed.'; buttons = '<button class="solid" data-do="on">Turn on phone alerts</button>'; }

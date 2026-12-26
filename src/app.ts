@@ -140,6 +140,13 @@ export function createHandler(d: AppDeps) {
       }
       return send(404, { error: 'Not found' });
     } catch (e) {
+      if (e instanceof HttpError && e.status === 413) {
+        // The rest of an oversized body is not read, so this connection cannot carry another request.
+        headers.Connection = 'close';
+        send(413, { error: e.message });
+        req.socket?.destroySoon?.();
+        return;
+      }
       if (e instanceof HttpError || e instanceof AiError) return send(e.status, { error: e.message });
       if (e instanceof LoginRefused && user) { await d.accounts.refuse(user.id).catch(() => {}); return send(401, { error: 'Knox no longer accepts this login. Sign in again.' }); }
       if (e instanceof NoInverter) return send(409, { error: "Your account works, but Knox has no readings from your inverter yet. Make sure its Wi-Fi plug is online. New inverters can take 15 minutes to appear" });

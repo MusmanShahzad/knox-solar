@@ -113,6 +113,7 @@ TypeScript with no framework. `npm test` runs the tests.
 |---|---|
 | `src/accounts.ts`, `vault.ts`, `store.ts` | Sign-in, encryption, storage, background checks |
 | `src/transport.ts`, `inverter.ts` | Talking to the Knox/ShineMonitor service |
+| `scripts/ios-customize.mjs` | Prepares the iPhone project (needs a Mac with Xcode to build) |
 | `src/controls.ts` | Which inverter settings may be changed, and what they mean |
 | `src/flow.ts` | Where power comes from and goes |
 | `src/inverter.ts` | Reads the inverter: live values, history, devices on the account |
@@ -120,6 +121,24 @@ TypeScript with no framework. `npm test` runs the tests.
 | `src/app.ts` | HTTP API |
 | `public/` | The app's screens |
 | `native/` | Android widget and notifications |
+
+### iPhone
+
+The same app runs on iPhone. Building it needs a Mac with Xcode, and installing it on a phone needs an Apple developer account.
+
+```bash
+npm install
+```
+
+```bash
+npm run ios:sync
+```
+
+```bash
+npx cap open ios
+```
+
+In Xcode, choose your team under Signing, pick a phone or simulator, and press Run. The home-screen widget and alerts while the app is closed are Android-only for now; everything else is the same.
 
 ## Credits
 

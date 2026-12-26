@@ -13,5 +13,9 @@
       "style": "DARK",
       "insetsHandling": "css"
     }
+  },
+  "ios": {
+    "backgroundColor": "#1B3A8C",
+    "contentInset": "never"
   }
 }

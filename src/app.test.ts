@@ -310,6 +310,35 @@ test('advanced settings: changed from the inverter\'s own list, guarded, and the
   } finally { await a.close(); }
 });
 
+test('nonsense from the outside never breaks the server', async () => {
+  const a = await boot();
+  try {
+    const t = await a.login('ali'), evil = '<img src=x onerror=alert(1)>"\'; DROP TABLE users;--';
+    const tries: Array<[string, unknown]> = [
+      ['POST /api/login', '{not json'], ['POST /api/login', '[]'], ['POST /api/login', 'null'], ['POST /api/login', { user: {}, password: [] }], ['POST /api/login', { user: 'x'.repeat(5000), password: 'y' }],
+      ['POST /api/signup', { user: evil, password: evil, plug: evil }], ['POST /api/signup', '"text"'],
+      ['PUT /api/settings', { panelKw: 'NaN', batteryKwh: -5, city: evil.repeat(40), latitude: 1e99, device: evil }], ['PUT /api/settings', '{'], ['PUT /api/settings', 'null'],
+      ['PUT /api/control', { id: evil, value: evil }], ['PUT /api/control', { id: { $ne: 1 }, value: null }], ['PUT /api/control', '[1,2,3]'],
+      ['PUT /api/device', { key: evil }], ['PUT /api/device', 'null'], ['POST /api/plug', { plug: evil, name: evil }], ['POST /api/plug', { plug: ['W0012345678901'] }],
+      ['POST /api/push/register', { token: evil }], ['POST /api/push/test', {}], ['POST /api/ask', { question: evil }],
+      ['GET /api/day?date=' + encodeURIComponent(evil), undefined], ['GET /api/day?date=2026-13-45', undefined], ['GET /api/control?id=' + encodeURIComponent(evil), undefined],
+      ['GET /api/../../etc/passwd', undefined], ['GET /%2e%2e/%2e%2e/package.json', undefined], ['PATCH /api/plan', undefined], ['DELETE /api/settings', undefined],
+    ];
+    for (const [at, body] of tries) {
+      const r = await a.call(at, t, body);
+      assert.ok(r.status >= 400 && r.status < 500 || (at.startsWith('PUT /api/settings') && r.status === 200) || r.status === 501, `${at} ${JSON.stringify(body)?.slice(0, 40)} gave ${r.status}`);
+      assert.ok(!/at .*\.js:\d+|node:internal|secret-internal/.test(r.text), 'no stack traces or internals');
+    }
+    // The server answers 413 and stops reading; a client still sending may only see the connection close.
+    const big = await a.call('PUT /api/settings', t, JSON.stringify({ city: 'x'.repeat(2_000_000) })).then((r) => r.status, () => 413);
+    assert.equal(big, 413, 'an oversized body is refused');
+    const kept = (await a.call('GET /api/settings', t).catch(() => a.call('GET /api/settings', t))).json; // the refused upload's connection is closed
+    assert.ok(kept.city.length <= 80 && kept.device === '' && Number.isFinite(kept.panelKw) && kept.batteryKwh >= 0, 'settings stay sane');
+    assert.equal((await a.call('GET /api/plan', t)).status, 200, 'still serving');
+    assert.equal((await a.call('GET /api/devices', t)).json.plants[0].plugs.length, 1, 'nothing was added');
+  } finally { await a.close(); }
+});
+
 test('any past day can be opened', async () => {
   const a = await boot();
   try {
