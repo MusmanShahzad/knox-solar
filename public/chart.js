@@ -148,5 +148,12 @@ export function timeline(el, hours, opts = {}) {
   if (keep !== undefined && el.dataset.picked && +keep < n) { input.value = keep; pick(); }
 }
 
+/** The three rows as grey shapes, while the readings are on their way. */
+export const timelineSkeleton = () => `<svg class="skpic" viewBox="0 0 350 330" aria-hidden="true">
+  <rect class="sk" x="0" y="14" width="170" height="13" rx="6"/><path class="sk" d="M0 112C40 112 70 108 110 100S150 44 185 44S225 96 260 104S320 112 350 112V116H0Z"/>
+  <rect class="sk" x="0" y="142" width="60" height="13" rx="6"/><path class="sk" d="M0 176C40 176 60 236 110 240H170C200 236 205 176 240 172S300 180 350 236V250H0Z"/>
+  <rect class="sk" x="0" y="268" width="130" height="13" rx="6"/><rect class="sk" x="0" y="290" width="350" height="36" rx="9"/>
+</svg>`;
+
 let timer;
 addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => drawn.forEach(([h, o], el) => timeline(el, h, o)), 120); });

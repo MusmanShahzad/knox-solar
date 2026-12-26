@@ -33,7 +33,7 @@ body[data-state=wapda]{--ground:var(--brick)}
 body[data-state=stale],body[data-state=waiting]{--ground:var(--slate)}
 .topline{display:flex;align-items:center;gap:4px;min-height:52px}
 .plant{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.quiet{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;color:#fff;opacity:.9;font-size:.92rem;border-radius:8px}
+.quiet{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;min-height:44px;padding:0 10px;color:#fff;opacity:.9;font-size:.92rem;border-radius:8px}
 .quiet.square{width:44px;padding:0;display:grid;place-items:center;margin-right:-10px;opacity:1}
 .quiet svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .quiet[aria-busy=true]{opacity:.5}
@@ -240,13 +240,17 @@ summary::before{content:"+";font-size:1.4rem;width:1ch}details[open] summary::be
 @media (prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
 
 /* Loading: grey shapes where the content will be */
-.skel{display:block;max-width:100%;margin:5px 0;border-radius:8px;background:var(--rule);animation:pulse .9s ease-in-out infinite alternate}
+:root{--sk1:#DCE5EA;--sk2:#EEF3F6}
+@media (prefers-color-scheme:dark){:root{--sk1:#25386C;--sk2:#324A88}}
+.skel{display:block;max-width:100%;margin:5px 0;border-radius:8px;background:linear-gradient(100deg,var(--sk1) 30%,var(--sk2) 46%,var(--sk1) 62%);background-size:300% 100%;animation:shimmer 1.5s linear infinite}
+@keyframes shimmer{from{background-position:120% 0}to{background-position:-80% 0}}
 @keyframes pulse{from{opacity:.4}to{opacity:1}}
 .week .skel{flex:1;align-self:flex-end;margin:0}
 .week:has(.skel){height:172px}
 .choices .skel{margin:0;border-radius:10px}
 body[data-loading] #title,body[data-loading] #lede{color:transparent;background:rgb(255 255 255/.22);border-radius:10px;width:fit-content;animation:pulse .9s ease-in-out infinite alternate;user-select:none}
-body[data-loading] #title{padding-top:0;margin-top:14px}
+body[data-loading] #title{padding-top:0;margin-top:0}
+body[data-loading] .hero .wrap{padding-top:10px}
 body[data-loading] #lede{padding:0;margin:12px 0 18px}
 
 /* Details under the picture, and the devices on the account */
@@ -328,13 +332,55 @@ body[data-hero] .hero .wrap{padding-bottom:4px}
 .choices .ico:not(:first-child){width:22px}.choices .ico:nth-child(3){width:18px}
 
 /* Choosing between inverters */
-.plantbtn{flex:1;min-width:0;display:flex;align-items:center;gap:4px;min-height:44px;color:#fff;text-align:left}
-.plantbtn .plant{flex:0 1 auto}
-.plantbtn svg{flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
-body:not([data-tab=now]) .plantbtn{pointer-events:none}body:not([data-tab=now]) .plantbtn svg{display:none}
+.topline{gap:6px}
+.plantbtn{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:7px;min-height:38px;padding:0 10px 0 12px;margin-right:auto;border-radius:19px;background:rgb(255 255 255/.16);color:#fff;text-align:left}
+.plantbtn .plant{flex:0 1 auto;font-size:1rem}
+.plantbtn svg{flex:none;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.plantbtn:active{background:rgb(255 255 255/.28)}
 #devs .devices{margin:12px 0 4px;max-height:52vh;overflow:auto}
 #devs .devices li{background:var(--field)}
 #devs .devices button.row{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;min-height:44px}
 #devs .devices .state{display:block;color:var(--ink-2);font-size:.95rem}
 #devs-all:empty{display:none}
 .devices .glance{flex-basis:100%;color:var(--ink-2);font-size:.95rem}
+
+/* Grey shapes that match what is coming, and a soft arrival when it does */
+.skpic{display:block;width:100%}
+.skpic .sk{fill:var(--sk1);animation:breathe 1.2s ease-in-out infinite alternate}
+.skpic .pipe{fill:none;stroke:var(--sk1);stroke-width:5;stroke-linecap:round;opacity:.7}
+@keyframes breathe{from{opacity:.55}to{opacity:1}}
+.skcard{display:grid;grid-template-columns:84px 1fr;gap:12px;align-items:center;padding:12px;border:2px solid var(--sk1);border-radius:10px}
+.skfield{display:grid;gap:2px}
+body.fresh main .sub>section>*,body.fresh main .sub>.daynav,body.fresh #tab-alerts>*{animation:arrive .42s cubic-bezier(.2,.7,.2,1) both}
+@keyframes arrive{from{opacity:0;transform:translateY(6px)}}
+.loading label input{color:transparent;background:linear-gradient(100deg,var(--sk1) 30%,var(--sk2) 46%,var(--sk1) 62%);background-size:300% 100%;animation:shimmer 1.5s linear infinite;border-color:transparent}
+.loading label input::placeholder{color:transparent}
+input,select{transition:background-color .25s,color .25s}
+
+/* Settings read like sentences */
+.pickone small,.sheet label small{font-size:.88rem;line-height:1.35;color:var(--ink-2);font-weight:400}
+.locrow{margin-top:-10px}
+.locrow .text{padding:0;min-height:40px}
+#loc-note:empty{display:none}
+
+/* The walk-through: one thing lit at a time */
+#tour{position:fixed;inset:0;z-index:30}
+#tour-ring{position:fixed;border-radius:14px;box-shadow:0 0 0 200vmax rgb(9 18 46/.74),0 0 0 3px var(--marigold);transition:top .3s,left .3s,width .3s,height .3s;pointer-events:none}
+#tour-card{position:fixed;left:16px;right:16px;max-width:420px;margin-inline:auto;background:var(--field);color:var(--ink);border-radius:16px;padding:18px 18px 14px;box-shadow:0 12px 32px rgb(0 0 0/.3);transition:top .3s}
+#tour-card h2{font-size:1.35rem;margin:2px 0 6px}
+#tour-card .buttons{margin-top:14px;justify-content:space-between}
+#tour-step{font-size:.88rem;font-weight:600}
+body.touring{overflow:hidden}
+
+/* Faults: a mark for how serious, plain words, and a way to hand the details on */
+.timetable li.fault{grid-template-columns:34px 1fr;gap:0 12px;padding:14px 0;border-top:1px solid var(--rule)}
+.timetable li.fault:first-child{border-top:0;padding-top:2px}
+#faults{gap:0}
+.ficon{width:30px;height:30px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;stroke:var(--ink-2);margin-top:2px}
+.fault.bad .ficon{stroke:var(--bad)}.fault.warn .ficon{stroke:#B97A00}
+.fault .level{font-size:.85rem;font-weight:700;color:var(--ink-2)}
+.fault.bad .level{color:var(--bad)}.fault.warn .level{color:#96630A}
+.fault h3{color:var(--ink)!important;margin:1px 0 4px}
+.fault .times{margin-top:6px;color:var(--ink)}
+.fault .copy{padding:0;min-height:42px;text-align:left}
+@media (prefers-color-scheme:dark){.fault.warn .ficon{stroke:#F2C14E}.fault.warn .level{color:#F2C14E}}

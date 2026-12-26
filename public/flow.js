@@ -43,6 +43,15 @@ export function flowPicture(el, f, { battPct, format, live, label, idle = live ?
   </svg>`;
 }
 
+/** The same picture as grey shapes, while the readings are on their way. */
+export const flowSkeleton = () => `<svg class="skpic" viewBox="0 0 360 290" aria-hidden="true">
+  ${PIPES.map(([, d]) => `<path class="pipe" d="${d}"/>`).join('')}
+  <circle class="sk" cx="50" cy="46" r="17"/><rect class="sk" x="92" y="20" width="76" height="14" rx="7"/>
+  <rect class="sk" x="148" y="96" width="64" height="92" rx="9"/><rect class="sk" x="142" y="202" width="76" height="12" rx="6"/>
+  <path class="sk" d="M314 86L356 120Q358 124 353 124H350V190Q350 196 344 196H284Q278 196 278 190V124H275Q270 124 272 120Z"/>
+  <rect class="sk" x="32" y="222" width="36" height="46" rx="6"/><rect class="sk" x="92" y="258" width="90" height="14" rx="7"/>
+</svg>`;
+
 /** The same picture in words. */
 export function flowWords(f, live) {
   const min = live ? 15 : 0.05, on = (k) => f[k] >= min;

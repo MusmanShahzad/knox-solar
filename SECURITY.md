@@ -15,3 +15,5 @@ Found a problem? Please report it privately with **Security > Report a vulnerabi
 ## What this cannot protect against
 
 Whoever runs a server, or gets both its database and its `APP_SECRET`, can use the logins stored there. Only sign in to a server whose owner you trust, or run your own. Use a Knox password you don't use anywhere else.
+- Location is asked for only when someone taps "Use this phone's location". It is rounded to about 1 km before it leaves the phone and is used for the weather forecast only.
+- The phone keeps a copy of the last readings and inverter settings so the app opens at once. Signing out or deleting the account clears it.

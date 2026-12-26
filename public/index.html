@@ -13,7 +13,7 @@
 <body data-state="waiting">
 <div class="appbar" id="appbar">
   <div class="wrap topline">
-    <button type="button" class="plantbtn" id="plant-btn" aria-label="Choose an inverter"><span class="plant" id="plant">Knox Solar</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+    <button type="button" class="plantbtn" id="plant-btn" aria-label="Choose an inverter"><svg class="home" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg><span class="plant" id="plant">Knox Solar</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
     <button class="quiet" id="refresh" aria-label="Refresh now"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.1-5M19 4.5V8h-3.5"/></svg><span id="age">Connecting</span></button>
     <button class="quiet square" id="open-settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
   </div>
@@ -45,7 +45,7 @@
       <section id="todo-block"><h2>What to do</h2><ol class="timetable" id="todo"></ol></section>
     </div>
     <div class="sub" data-group="now" data-sub="ahead" hidden>
-      <p class="about">What to expect from now on: the sun, the battery and WAPDA, hour by hour.</p>
+      <p class="about">What to expect from now on: the sun, the battery and WAPDA, hour by hour.<span id="where"></span></p>
       <section id="forecast-block" hidden><h2>The next 36 hours</h2><div class="chart" id="forecast"></div><p class="readout" id="forecast-readout"></p></section>
       <section id="sun-block"><h2>Sun in the coming days</h2><div id="sun"></div></section>
     </div>
@@ -136,19 +136,20 @@
     <div class="sub" data-group="settings" data-sub="system">
     <fieldset>
       <p class="none" id="guess-note" hidden></p>
-      <label>Solar panels, kW<input name="panelKw" type="number" step="any" min="0" inputmode="decimal"><small>All panels together. 8 panels of 550 W is 4.4</small></label>
-      <label>Battery, kWh<input name="batteryKwh" type="number" step="any" min="0" inputmode="decimal"><small>Volts × Ah ÷ 1000. A 24 V, 200 Ah bank is 4.8</small></label>
-      <label>Inverter, kW<input name="inverterKw" type="number" step="any" min="0" inputmode="decimal"></label>
-      <label>City<input name="city" type="text" maxlength="80" autocomplete="off"><small>For the weather forecast</small></label>
-      <label>WAPDA price, Rs per unit<input name="tariffPerKwh" type="number" step="any" min="0" inputmode="decimal"><small>From your bill. Leave at 0 to hide rupees</small></label>
+      <label>Size of your solar panels, in kW<input name="panelKw" type="number" step="any" min="0" inputmode="decimal"><small>All panels together. 8 panels of 550 W is 4.4</small></label>
+      <label>Size of your battery, in kWh<input name="batteryKwh" type="number" step="any" min="0" inputmode="decimal"><small>Volts × Ah ÷ 1000. A 24 V, 200 Ah bank is 4.8</small></label>
+      <label>Size of your inverter, in kW<input name="inverterKw" type="number" step="any" min="0" inputmode="decimal"><small>Printed on the inverter, for example 6.2</small></label>
+      <label>Your city<input name="city" type="text" maxlength="80" autocomplete="off"><small>For the weather forecast</small></label>
+      <div class="locrow"><button type="button" class="text" id="use-location">Use this phone's location instead</button><p class="none" id="loc-note" role="status"></p></div>
+      <label>What WAPDA charges you, in Rs per unit<input name="tariffPerKwh" type="number" step="any" min="0" inputmode="decimal"><small>From your bill. Leave at 0 to hide rupees</small></label>
     </fieldset>
     </div>
     <div class="sub" data-group="settings" data-sub="tuning" hidden>
       <fieldset>
-        <label>Battery reserve, %<input name="batteryFloorPct" type="number" min="0" max="90" inputmode="numeric"><small>The level where your inverter switches to WAPDA</small></label>
-        <label>Overload warning, % of inverter<input name="overloadPct" type="number" min="30" max="100" inputmode="numeric"></label>
-        <label>Panel efficiency, %<input name="performanceRatioPct" type="number" min="30" max="100" inputmode="numeric"><small>75 suits most roofs. The forecast also corrects itself</small></label>
-        <label>Latitude<input name="latitude" type="number" step="any" inputmode="decimal"><small>Optional, used instead of the city</small></label>
+        <label>Battery level where WAPDA takes over, in %<input name="batteryFloorPct" type="number" min="0" max="90" inputmode="numeric"><small>The app reads this from your inverter when it can</small></label>
+        <label>Warn me when the house uses this much of the inverter, in %<input name="overloadPct" type="number" min="30" max="100" inputmode="numeric"><small>80 is a safe choice</small></label>
+        <label>How much of their rated power your panels really give, in %<input name="performanceRatioPct" type="number" min="30" max="100" inputmode="numeric"><small>75 suits most roofs. The forecast also corrects itself</small></label>
+        <label>Latitude<input name="latitude" type="number" step="any" inputmode="decimal"><small>Map position, used instead of the city. "Use this phone's location" fills it in</small></label>
         <label>Longitude<input name="longitude" type="number" step="any" inputmode="decimal"></label>
       </fieldset>
     </div>
@@ -158,12 +159,23 @@
       <p>Your Knox login and readings are stored encrypted so the server can watch your inverter and send alerts. They are removed after 90 days without use.</p>
       <div class="buttons"><button type="button" class="text" id="sign-out">Sign out</button><button type="button" class="text danger" id="delete-account">Delete my data</button></div>
     </section>
+    <section class="account"><h3>New here?</h3><p>A short walk through the app, one tap at a time.</p><div class="buttons"><button type="button" class="text" id="tour-again">Show me around</button></div></section>
     <section class="account" id="demo-row" hidden><h3>This is the demo</h3><p>The house and its readings are made up.</p><div class="buttons"><button type="button" class="text" id="leave-demo">Sign in with Knox</button></div></section>
     </div>
     <p class="formerror" id="settings-msg" role="alert"></p>
     <div class="buttons" id="settings-save"><button type="submit" class="solid">Save changes</button></div>
   </form>
 </dialog>
+
+<div id="tour" hidden>
+  <div id="tour-ring"></div>
+  <div id="tour-card" role="dialog" aria-labelledby="tour-title">
+    <p class="none" id="tour-step"></p>
+    <h2 id="tour-title"></h2>
+    <p id="tour-text"></p>
+    <div class="buttons"><button type="button" class="solid" id="tour-next">Next</button><button type="button" class="text" id="tour-skip">Skip</button></div>
+  </div>
+</div>
 
 <dialog id="devs" class="confirm" aria-labelledby="devs-title">
   <h2 id="devs-title">Your inverters</h2>

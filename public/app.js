@@ -1,6 +1,6 @@
 // Knox Solar. The same page runs in a browser and inside the Android app. All outside text goes through esc().
-import { clock, timeline, watts } from './chart.js';
-import { flowPicture, flowWords, icon } from './flow.js';
+import { clock, timeline, timelineSkeleton, watts } from './chart.js';
+import { flowPicture, flowSkeleton, flowWords, icon } from './flow.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,24 +33,31 @@ function setSub(group, name, draw = true) {
   if (group !== 'settings') store.set(`sub-${group}`, name);
   document.querySelectorAll(`.sub[data-group=${group}]`).forEach((el) => { el.hidden = el.dataset.sub !== name; });
   document.querySelectorAll(`.seg[data-group=${group}] button`).forEach((b) => b.setAttribute('aria-selected', String(b.dataset.sub === name)));
-  if (group === 'settings') { $('settings-save').hidden = name === 'account'; $('settings').scrollTop = 0; } else if (draw) { scrollTo(0, 0); render(); if (group === 'inverter') { renderInverter(); if (inv && GROUPS.includes(name)) readValues(inGroup(name), inv); } }
+  if (group === 'settings') { $('settings-save').hidden = name === 'account'; $('settings').scrollTop = 0; } else if (draw) { scrollTo(0, 0); render(); if (group === 'inverter') renderInverter(); }
   document.querySelector(`.seg[data-group=${group}] [aria-selected=true]`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 let inv = null, invError = '', otherDay = null, devices = null, devError = '', alertsLoaded = false;
 
 // Grey shapes where the content will be, while the inverter is being asked.
 const sk = (w, h = 16) => `<span class="skel" aria-hidden="true" style="width:${w};height:${h}px"></span>`;
+// Shapes that stand in for what is coming, so the page does not jump when it arrives.
+const skChoice = () => `<div class="skcard" aria-hidden="true">${sk('64px', 26)}<div>${sk('52%', 18)}${sk('92%')}${sk('70%')}</div></div>`;
+const skField = () => `<div class="skfield" aria-hidden="true">${sk('46%')}${sk('100%', 48)}</div>`;
+// New content fades in once, right after its grey shapes; routine refreshes do not flicker.
+function arrive() { document.body.classList.add('fresh'); setTimeout(() => document.body.classList.remove('fresh'), 520); }
 const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
 const FILLED = ['week-title', 'week-body', 'usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'faults', 'device', 'readings', 'devices', 'set-power', 'set-battery', 'set-other', 'look-power', 'look-battery', 'look-other'];
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
-  $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
-  $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = true;
+  $('day-flow').hidden = false; $('day-flow').innerHTML = flowSkeleton();
+  $('day-head').hidden = $('day-chart').hidden = false; $('day-chart').innerHTML = timelineSkeleton(); $('day-readout').hidden = true;
   $('day-wapda').innerHTML = skRows(2); $('day-loads').innerHTML = skRows(2); $('day-outages').innerHTML = skRows(1);
 }
 function skeletons() {
-  $('use-block').hidden = $('sun-block').hidden = false; $('forecast-block').hidden = true;
-  $('use-title').innerHTML = sk('62%', 26); $('use').innerHTML = sk('100%', 264); $('use-words').innerHTML = sk('72%'); $('use-details').innerHTML = '';
+  $('use-block').hidden = $('sun-block').hidden = $('forecast-block').hidden = false;
+  $('use-title').innerHTML = sk('62%', 26); $('use').innerHTML = flowSkeleton(); $('use-words').innerHTML = sk('72%'); $('use-details').innerHTML = '';
+  $('forecast').innerHTML = timelineSkeleton(); $('forecast-readout').textContent = '';
+  $('week-title').innerHTML = sk('70%', 24); $('week-body').innerHTML = sk('90%');
   $('todo').innerHTML = skRows(2); $('sun').innerHTML = sk('100%', 38) + sk('100%', 38) + sk('100%', 38);
   $('week').innerHTML = [70, 110, 85, 140, 60, 120, 95].map((h) => sk('auto', h)).join('');
   $('review').innerHTML = `<ul class="review">${skRows(3)}</ul>`;
@@ -111,7 +118,7 @@ function header() {
   if (action) { $('hero-action').textContent = action[0]; $('hero-action').onclick = action[1]; }
 
   const l = plan?.latest;
-  $('plant').textContent = tab === 'now' ? plan?.plantName || 'Knox Solar' : { days: 'Days', inverter: 'Inverter', alerts: 'Alerts', ask: 'Ask' }[tab];
+  $('plant').textContent = plan?.plantName || 'Knox Solar';
   const ah = alertsHeadline(); $('alerts-about').textContent = ah.body ? `${ah.title}. ${ah.body}` : `${ah.title}.`;
   $('age').textContent = !l ? 'Refresh' : l.ageMin <= 1 ? 'Just now' : l.ageMin < 90 ? `${l.ageMin} min ago` : `${Math.round(l.ageMin / 60)} h ago`;
 }
@@ -124,6 +131,8 @@ function renderNow() {
     return `${d === 'Today' ? '' : `${d} `}${clock(h.hour)}: battery ${Math.round(h.socPct)}%, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.gridW >= 50 ? `, WAPDA ${watts(h.gridW)}` : ''}`;
   };
   $('forecast-block').hidden = !hrs.length;
+  const at = plan.location?.label;
+  $('where').textContent = !at ? '' : ` The weather is for ${at === 'plant location' ? "your plant's place on the Knox map" : /^-?\d/.test(at) ? 'the location you set' : at}.`;
   if (tab === 'now' && subs.now === 'ahead' && hrs.length) {
     timeline($('forecast'), hrs.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.socPct, wapda: h.gridW >= 50 ? 1 : 0, midnight: dateFmt(h.time, { weekday: 'long' }) })), {
       startPct: l?.battPct ?? hrs[0].socPct, floorPct: plan.settings.batteryFloorPct, now: true, describe: say, onHour: (i) => { $('forecast-readout').textContent = nb(say(i)); },
@@ -216,7 +225,7 @@ function renderDays() {
 async function openDay(date) {
   skeletonDay();
   $('day-pick').value = date;
-  try { otherDay = await api(`/api/day?date=${encodeURIComponent(date)}`, { timeout: 60000 }); delete $('day-chart').dataset.picked; renderDays(); } catch (err) {
+  try { otherDay = await api(`/api/day?date=${encodeURIComponent(date)}`, { timeout: 60000 }); delete $('day-chart').dataset.picked; arrive(); renderDays(); } catch (err) {
     if (err instanceof SignedOut) signedOut(err.message); else { otherDay = null; renderDays(); $('day-facts').textContent = err.message; }
   }
 }
@@ -248,9 +257,32 @@ const GROUPS = ['power', 'battery', 'other'];
 const groupOf = (c) => (c.kind === 'power' || c.kind === 'charge' || /priority/i.test(c.name) ? 'power' : c.role || /batt|charg|bulk|float|cut.?off|recharge/i.test(c.name) ? 'battery' : 'other');
 const inGroup = (g) => (inv?.controls ?? []).filter((c) => groupOf(c) === g);
 const ROLE = { return: 'Go back to the battery at', leave: 'Leave the battery for WAPDA at' };
-const title = (c) => (c.kind === 'charge' ? 'What charges the battery' : ROLE[c.role] ?? c.name);
-const pickList = (x) => `<label class="pickone">${esc(title(x))}<select data-id="${esc(x.id)}"${x.value === undefined ? ' disabled' : ''}>${chosen(x) ? '' : `<option value="">${x.value === undefined ? 'Asking the inverter' : 'Unknown'}</option>`}${x.options.map((o) => `<option value="${esc(o.value)}"${o.value === x.value ? ' selected' : ''}>${esc(optionName(x, o))}</option>`).join('')}</select></label>`;
-const optionName = (c, o) => (c.kind === 'power' && MODES[o.mode]?.name) || (c.kind === 'charge' && CHARGE[o.mode]) || (c.role && /^\d+(\.\d+)?$/.test(o.label) ? `${o.label} V` : o.label);
+// The inverter's own names are technical. Known settings get plain words, a line of help, and a place in the order: most useful first.
+const PLAIN = [
+  [/back to discharge|redischarge/, ROLE.return, 'After a spell on WAPDA, the battery takes over again once it has charged up to this.', 1],
+  [/back to grid|recharge voltage|back to utility/, ROLE.leave, 'When the battery drops to this, WAPDA takes over.', 2],
+  [/solar (supply|power) priority/, "Where the sun's power goes first", 'Whether the sun fills the battery before or after it runs the house.', 3],
+  [/max(imum)? ac charging current|utility charging current/, 'Fastest charging from WAPDA', 'The most current WAPDA may push into the battery.', 5],
+  [/max(imum)? charging current/, 'Fastest charging in total', 'The most current the sun and WAPDA together may push into the battery.', 4],
+  [/buzzer|beep/, 'Beep sound', 'The beeps the inverter makes for warnings and button presses.', 1],
+  [/backlight/, 'Screen light', "Keeps the inverter's screen lit.", 2],
+  [/overload bypass/, 'Use WAPDA when the house asks for too much', 'Instead of shutting down, the inverter passes WAPDA straight through.', 3],
+  [/overload restart/, 'Start again by itself after an overload', '', 4],
+  [/temperature restart/, 'Start again by itself after overheating', '', 5],
+  [/alarm on when primary source/, 'Beep when the main power source is lost', '', 6],
+  [/escape to default|return to default display/, 'Screen goes back to its first page after a minute', '', 7],
+  [/fault code record/, 'Keep a record of faults', '', 8],
+  [/input voltage range/, 'How steady WAPDA must be', 'Wide accepts a rough supply and suits most homes. Narrow protects computers but leaves WAPDA more often.', 9],
+];
+const OPTION = { enable: 'On', disable: 'Off', enabled: 'On', disabled: 'Off', apl: 'Wide (home appliances)', ups: 'Narrow (computers)', 'battery-load-utility': 'Fill the battery first, then run the house', 'load-battery-utility': 'Run the house first, then fill the battery' };
+const plain = (c) => {
+  if (c.kind === 'charge') return { title: 'What charges the battery', help: 'Charging from WAPDA adds to your bill.', rank: 0 };
+  const hit = PLAIN.find(([re]) => re.test(c.name.toLowerCase()));
+  return hit ? { title: hit[1], help: hit[2], rank: hit[3] } : { title: c.name, help: '', rank: 50 };
+};
+const title = (c) => plain(c).title;
+const pickList = (x) => (x.value === undefined ? skField() : `<label class="pickone">${esc(title(x))}<select data-id="${esc(x.id)}">${chosen(x) ? '' : '<option value="">The inverter did not say</option>'}${x.options.map((o) => `<option value="${esc(o.value)}"${o.value === x.value ? ' selected' : ''}>${esc(optionName(x, o))}</option>`).join('')}</select>${plain(x).help ? `<small>${esc(plain(x).help)}</small>` : ''}</label>`);
+const optionName = (c, o) => (c.kind === 'power' && MODES[o.mode]?.name) || (c.kind === 'charge' && CHARGE[o.mode]) || (c.role && /^\d+(\.\d+)?$/.test(o.label) ? `${o.label} V` : OPTION[o.label.trim().toLowerCase()] ?? o.label);
 function inverterHeadline() {
   const c = power(), m = MODES[chosen(c)?.mode];
   if (invError && !inv) return { title: "Can't reach the inverter", body: invError };
@@ -258,6 +290,65 @@ function inverterHeadline() {
   if (m) return { title: m.title, body: 'You can change what runs the house below.' };
   return { title: inv.device.online === false ? 'The inverter is offline' : 'Your inverter', body: c ? 'It did not say which power source comes first.' : '' };
 }
+// Faults: what each one means, how serious it is, and which settings have to do with it.
+const FAULTS = [
+  [/short circuit|over ?temperature|overheat/, 'bad', 'The inverter protected itself from too much current or heat.', 'Check what was switched on at that moment, and that air can move around the inverter. If it repeats with nothing heavy on, call your installer.', 'other'],
+  [/overload/, 'bad', 'The house asked for more than the inverter can give.', 'Do not run two heavy appliances together.', 'other'],
+  [/fan|bus|inverter fault|eeprom|relay/, 'bad', 'A part inside the inverter reported a problem.', 'Call your installer and show them this.', 'other'],
+  [/voltage is too high|over ?volt|high voltage/, 'warn', 'The battery voltage went above what the inverter allows.', 'Usually a charging voltage that does not suit the battery, or a battery that cut itself off for a moment.', 'battery'],
+  [/battery under|under ?volt|battery low|low battery/, 'warn', 'The battery ran very low.', 'A long time without sun or WAPDA, or a heavy load on a small battery.', 'battery'],
+  [/grid|utility|mains|frequency/, 'info', 'WAPDA was outside what the inverter accepts.', 'Nothing to do unless it happens all day.', 'power'],
+];
+const LEVEL = { bad: 'Serious', warn: 'Worth checking', info: 'For your information' };
+const FICON = { bad: '<path d="M12 3.5 21.5 20h-19z"/><path d="M12 10v4.5M12 17.3v.2"/>', warn: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.3v.2"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.2"/>' };
+const faultKind = (text) => { const hit = FAULTS.find(([re]) => re.test(text.toLowerCase())); return hit ? { level: hit[1], means: hit[2], todo: hit[3], group: hit[4] } : { level: 'warn', means: 'The inverter reported this itself.', todo: 'If it repeats, show it to your installer.', group: 'other' }; };
+const faultGroups = () => { const m = new Map(); for (const f of inv?.faults ?? []) m.set(f.text, [...(m.get(f.text) ?? []), f]); return [...m].map(([text, list]) => ({ text, list, ...faultKind(text) })).sort((a, b) => ['bad', 'warn', 'info'].indexOf(a.level) - ['bad', 'warn', 'info'].indexOf(b.level) || (b.list[0].at > a.list[0].at ? 1 : -1)); };
+const whenText = (at) => (at.length > 15 ? `${plan ? dayName(at) : at.slice(0, 10)}${plan && Math.abs(daysFrom(at)) > 6 ? `, ${dateFmt(at, { day: 'numeric', month: 'long' })}` : ''} at ${hm(at.slice(11, 16))}` : at);
+function faultCards() {
+  if (inv.faults === null) return '<li class="none" style="display:block">Knox did not answer.</li>';
+  const groups = faultGroups();
+  if (!groups.length) return '<li class="none" style="display:block">The inverter has not reported any. That is how it should be.</li>';
+  return groups.map((g, i) => `<li class="fault ${g.level}${g.list.some((f) => f.open) ? ' open' : ''}">
+    <svg class="ficon" viewBox="0 0 24 24" aria-hidden="true">${FICON[g.level]}</svg>
+    <div><p class="level">${LEVEL[g.level]}${g.list.some((f) => f.open) ? ', still active' : ''}</p><h3>${esc(g.text)}</h3>
+    <p>${esc(g.means)} ${esc(g.todo)}</p>
+    <p class="times"><b>${g.list.length === 1 ? 'Once' : `${g.list.length} times`}</b>${g.list.length > 1 ? ` since ${esc(dateFmt(g.list[g.list.length - 1].at, { day: 'numeric', month: 'long' }))}` : ''}. Last: ${esc(whenText(g.list[0].at))}.</p>
+    <button type="button" class="text copy" data-fault="${i}">Copy the details for an expert</button></div></li>`).join('');
+}
+// Everything an installer or an AI assistant needs to judge the fault, as one message. No serial numbers or names.
+function faultPrompt(g) {
+  const val = (c) => (c.value == null ? null : `${chosen(c)?.label ?? c.value}${c.unit ? ` ${c.unit}` : ''}`);
+  const related = (inv.controls ?? []).filter((c) => c.options.length !== 1 && val(c) !== null && (groupOf(c) === g.group || groupOf(c) === 'power')).map((c) => `- ${c.name}: ${val(c)}`);
+  const wanted = /volt|current|capacity|power|percent|frequency|generation|temperature/i, skip = /^(id|sn|timestamp|date time)$/i;
+  const readings = inv.readings.filter((r) => wanted.test(r.name) && !skip.test(r.name) && r.value !== '').map((r) => `- ${r.name}: ${r.value}${r.unit ? ` ${r.unit}` : ''}`);
+  const l = plan?.latest, s = plan?.settings;
+  return [
+    `My solar inverter reported this fault: "${g.text}".`,
+    '',
+    `How often: ${g.list.length === 1 ? 'once' : `${g.list.length} times in its fault log`}${g.list.some((f) => f.open) ? ', and it is still active' : ''}.`,
+    'When (inverter\'s local time):', ...g.list.slice(0, 12).map((f) => `- ${f.at}${f.until ? ` until ${f.until}` : f.open ? ' (still active)' : ''}`),
+    '',
+    'My system:',
+    `- Hybrid solar inverter${s?.inverterKw ? `, ${s.inverterKw} kW` : ''}, monitored through a Knox / ShineMonitor Wi-Fi plug`,
+    ...(s?.panelKw ? [`- Solar panels: about ${s.panelKw} kW`] : []), ...(s?.batteryKwh ? [`- Battery: about ${s.batteryKwh} kWh`] : []),
+    ...(l ? ['', `Right now (reading taken ${l.ts}):`, `- House is using ${l.loadW} W${l.loadPct == null ? '' : ` (${Math.round(l.loadPct)}% of the inverter)`}`, `- Sun is giving ${l.pvW} W`, `- Battery: ${l.battPct == null ? 'unknown' : `${Math.round(l.battPct)}%`}${l.battV == null ? '' : `, ${l.battV} V`}`, `- WAPDA (grid): ${l.gridUp === false ? 'off' : `${l.gridW} W in use`}${l.gridV == null ? '' : `, ${Math.round(l.gridV)} V`}`] : []),
+    ...(related.length ? ['', 'Inverter settings that have to do with it:', ...related] : []),
+    ...(readings.length ? ['', 'What the inverter is measuring and how it is set:', ...readings] : []),
+    '',
+    'Please explain in simple words what this fault means for my setup, the most likely causes given these numbers, what I should check myself, and which settings (if any) should be changed and to what. Say clearly when I should call the installer.',
+  ].join('\n');
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* older phones */ }
+  const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch { ok = false; } t.remove(); return ok;
+}
+$('faults').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-fault]'), g = b && faultGroups()[+b.dataset.fault];
+  if (!g) return;
+  b.textContent = (await copyText(faultPrompt(g))) ? 'Copied. Paste it in a chat with your installer or an AI assistant' : 'Could not copy on this phone';
+  setTimeout(() => { if (b.isConnected) b.textContent = 'Copy the details for an expert'; }, 5000);
+});
 const row = (k, v) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`;
 function renderInverter() {
   header();
@@ -265,8 +356,8 @@ function renderInverter() {
   if (!inv) {
     const busy = !invError;
     $('readings').innerHTML = '';
-    $('power').innerHTML = busy ? sk('100%', 92) + sk('100%', 92) + sk('100%', 92) : '';
-    for (const g of GROUPS) { $(`set-${g}`).innerHTML = busy ? sk('40%') + sk('100%', 48) + sk('40%') + sk('100%', 48) : ''; $(`look-${g}`).innerHTML = ''; }
+    $('power').innerHTML = busy ? skChoice() + skChoice() + skChoice() : '';
+    for (const g of GROUPS) { $(`set-${g}`).innerHTML = busy ? skField() + skField() : ''; $(`look-${g}`).innerHTML = ''; }
     $('faults').innerHTML = busy ? skRows(1) : ''; $('device').innerHTML = busy ? sk('100%', 30) + sk('100%', 30) + sk('100%', 30) : '';
     $('ctl-msg').textContent = '';
     $('power-block').hidden = !busy; $('readings-block').hidden = true;
@@ -275,46 +366,63 @@ function renderInverter() {
   $('power-block').hidden = $('readings-block').hidden = false;
   const c = power();
   const rank = ['battery', 'solar', 'wapda'], at = (o) => (rank.includes(o.mode) ? rank.indexOf(o.mode) : 9);
-  $('power').innerHTML = c ? [...c.options].sort((a, b) => at(a) - at(b)).map((o) => {
+  $('power').innerHTML = c && c.value === undefined ? c.options.map(skChoice).join('') : c ? [...c.options].sort((a, b) => at(a) - at(b)).map((o) => {
     const m = MODES[o.mode];
     return `<button data-id="${esc(c.id)}" data-value="${esc(o.value)}" aria-pressed="${o.value === c.value}"${c.value === undefined ? ' disabled' : ''}><span class="order" aria-hidden="true">${(m?.order ?? []).map(icon).join('')}</span><b>${esc(optionName(c, o))}</b><span>${esc(m?.what ?? 'A mode of this model. See its manual.')}</span></button>`;
   }).join('') : `<p class="none">${inv.controls === null ? 'Knox did not answer. Try again in a minute.' : 'This inverter or account does not allow changes over the internet. Use the buttons on the inverter.'}</p>`;
   // Every other setting, sorted onto the page it belongs to. The demo can look but not change.
   for (const g of GROUPS) {
     const all = inGroup(g).filter((x) => x !== c), edit = session === 'demo' ? all.filter((x) => x.kind) : all.filter((x) => x.level), look = all.filter((x) => !edit.includes(x) && x.options.length !== 1);
-    edit.sort((x, y) => !!y.role - !!x.role);
+    edit.sort((x, y) => plain(x).rank - plain(y).rank);
     $(`set-${g}`).innerHTML = edit.map(pickList).join('');
     $(`look-${g}`).innerHTML = look.length ? `<h3>Shown only</h3><p class="none">These stay with your installer and the Knox app.</p><dl class="table">${look.map((x) => (x.value === undefined ? `<div><dt>${esc(x.name)}</dt><dd>${sk('56px', 14)}</dd></div>` : row(x.name, x.value === null ? 'No answer' : `${chosen(x)?.label ?? x.value}${x.unit ? ` ${x.unit}` : ''}`))).join('')}</dl>` : '';
     const empty = !edit.length && !look.length;
     document.querySelector(`.setgroup[data-set=${g}]`).hidden = empty && g === 'power';
     if (empty && g !== 'power') $(`set-${g}`).innerHTML = `<p class="none">${inv.controls === null ? 'Knox did not answer. Try again in a minute.' : 'This inverter has no settings of this kind that can be reached over the internet.'}</p>`;
   }
-  $('faults').innerHTML = inv.faults === null ? '<li class="none" style="display:block">Knox did not answer.</li>' : inv.faults.length ? inv.faults.map((f) => `<li class="${f.open ? 'critical' : ''}"><time><b>${esc(plan && f.at ? dayName(f.at) : f.at.slice(0, 10))}</b>${f.at.length > 15 ? hm(f.at.slice(11, 16)) : ''}</time><div><h3>${esc(f.text)}</h3><p>${f.open ? 'Still active.' : 'Over.'}</p></div></li>`).join('') : '<li class="none" style="display:block">The inverter has not reported any.</li>';
+  $('faults').innerHTML = faultCards();
   $('device').innerHTML = [['Status', inv.device.online === null ? 'Unknown' : inv.device.online ? 'Online' : 'Offline'], ['Serial number', inv.device.serial], ['Wi-Fi plug', inv.device.plug], ['Plug firmware', inv.device.firmware]].filter(([, v]) => v).map(([k, v]) => row(k, v)).join('');
   $('readings').innerHTML = inv.readings.map((x) => row(x.name, `${x.value}${x.unit ? ` ${x.unit}` : ''}`)).join('');
 }
 // The inverter answers one question at a time, so values fill in as they arrive.
-async function readValues(list, mine) {
+// A change in progress, or a list being chosen from, must not be redrawn under the finger.
+const busyChoosing = () => $('confirm').open || document.activeElement?.matches?.('.setlist select');
+const remember = () => { if (inv && session !== 'demo') store.set('inv', JSON.stringify(inv)); };
+// The inverter answers one question at a time. Values already known stay on screen while they are checked again.
+async function readValues(list, mine, again = false) {
   for (const c of list) {
-    if (c.value !== undefined || c.asked) continue;
-    c.asked = true;
-    try { c.value = (await api(`/api/control?id=${encodeURIComponent(c.id)}`, { timeout: 60000 })).value; } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); c.value = null; }
+    if (c.asking || (!again && c.value !== undefined)) continue;
+    c.asking = true;
+    let v;
+    try { v = (await api(`/api/control?id=${encodeURIComponent(c.id)}`, { timeout: 60000 })).value; } catch (e) { c.asking = false; if (e instanceof SignedOut) return signedOut(e.message); v = c.value ?? null; }
+    c.asking = false;
     if (inv !== mine) return;
-    renderInverter();
+    if (v !== c.value && !(v === null && c.value != null)) { c.value = v; if (!busyChoosing()) renderInverter(); }
   }
+  if (inv === mine) remember();
 }
-async function loadInverter() {
-  if (inv && Date.now() - inv.at < 240_000) return;
+// Everything about the inverter, fetched ahead of time so its pages open at once.
+async function loadInverter(force = false) {
+  if (inv && Date.now() - inv.at < 240_000 && !force) return;
+  if (inv?.loading) return;
+  if (inv) inv.loading = true;
   invError = '';
-  try { const got = await api('/api/inverter', { timeout: 60000 }); got.at = Date.now(); inv = got; } catch (e) {
+  let got;
+  try { got = await api('/api/inverter', { timeout: 60000 }); } catch (e) {
+    if (inv) inv.loading = false;
     if (e instanceof SignedOut) return signedOut(e.message);
-    invError = e.message;
-    return renderInverter();
+    if (!inv) { invError = e.message; renderInverter(); }
+    return;
   }
-  renderInverter();
-  const mine = inv, c = power();
-  // What the header needs first, then whatever page is open.
-  await readValues([...(c ? [c] : []), ...(GROUPS.includes(subs.inverter) ? inGroup(subs.inverter) : [])], mine);
+  got.at = Date.now();
+  // Keep the values already known: they are shown until the inverter confirms or corrects them.
+  for (const c of got.controls ?? []) { const was = inv?.controls?.find((x) => x.id === c.id); if (was && was.value != null) c.value = was.value; }
+  if (!inv) arrive();
+  inv = got;
+  if (!busyChoosing()) renderInverter();
+  const mine = inv, c = power(), open = GROUPS.includes(subs.inverter) ? inGroup(subs.inverter) : [], rest = (inv.controls ?? []).filter((x) => x.options.length !== 1);
+  // The header's answer first, then the page that is open, then what can be changed, then the rest.
+  await readValues([...new Set([...(c ? [c] : []), ...open, ...rest.filter((x) => x.level), ...rest])], mine, true);
 }
 
 
@@ -335,7 +443,7 @@ async function switchTo(key) {
     devError = err.message; devices = null; renderDevices(); return renderSwitcher();
   }
   // Everything on screen belongs to the other inverter: start again.
-  plan = null; inv = null; devices = null; otherDay = null; dayIndex = null; store.set('plan', null);
+  plan = null; inv = null; devices = null; otherDay = null; dayIndex = null; store.set('plan', null); store.set('inv', null);
   if ($('devs').open) $('devs').close();
   render(); renderInverter(); feedWidget();
   await Promise.all([load(true), loadInverter(), loadDevices()]);
@@ -400,7 +508,7 @@ async function change(id, value) {
   msg.className = 'note'; msg.textContent = 'Telling the inverter. This can take up to a minute.';
   try {
     const r = await api('/api/control', { method: 'PUT', body: { id, value }, timeout: 115000 });
-    c.value = r.confirmed ? r.value : null;
+    c.value = r.confirmed ? r.value : null; remember();
     msg.textContent = r.confirmed ? `Done. The inverter is now set to ${name}.` : 'The inverter has not answered yet, so the change may or may not have worked. Look again in a minute.';
     if (!r.confirmed) inv.at = 0;
   } catch (e) {
@@ -534,7 +642,7 @@ async function load(force = false) {
   try {
     const p = await api(`/api/plan${force ? '?refresh=1' : ''}`);
     if (!p.hero) trouble = { title: 'Update the planner', body: 'The planner is older than this app and needs updating.' };
-    else { plan = p; trouble = null; store.set('plan', JSON.stringify(p)); }
+    else { if (!plan) arrive(); plan = p; trouble = null; store.set('plan', JSON.stringify(p)); if (!store.get('toured') && tab === 'now') setTimeout(() => tour(0), 700); }
   } catch (e) {
     if (e instanceof SignedOut) signedOut(e.message);
     else {
@@ -547,13 +655,18 @@ async function load(force = false) {
   } finally { loading = false; $('refresh').removeAttribute('aria-busy'); }
   render();
 }
-const refresh = (force) => { if (force && inv) inv.at = 0; return Promise.all([load(force), loadAlerts(), ...(force && tab === 'inverter' ? [loadInverter(), loadDevices(true)] : [])]); };
+// Readings every time; the inverter's settings and faults when asked for, and every ten minutes besides.
+const refresh = (force) => Promise.all([load(force), loadAlerts(), ...(force || !inv || Date.now() - inv.at > 600_000 ? [loadInverter(true)] : []), ...(force && tab === 'inverter' ? [loadDevices(true)] : [])]);
 $('refresh').addEventListener('click', () => refresh(true));
 
 // Settings
 async function openSettings() {
   const f = $('settings-form');
-  $('settings-msg').textContent = ''; $('guess-note').hidden = true; setSub('settings', 'system');
+  $('settings-msg').textContent = ''; $('guess-note').hidden = true; $('loc-note').textContent = ''; setSub('settings', 'system');
+  // Open at once with grey fields; the values arrive a moment later.
+  f.classList.add('loading');
+  if (!$('settings').open) $('settings').showModal();
+  $('settings').scrollTop = 0;
   try {
     const s = await api('/api/settings');
     for (const el of f.elements) if (el.name) el.value = el.name === 'performanceRatioPct' ? Math.round(s.performanceRatio * 100) : (s[el.name] ?? '');
@@ -567,10 +680,63 @@ async function openSettings() {
     const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0]);
     $('guess-note').hidden = !exact.length && !rough.length;
     $('guess-note').textContent = `${exact.length ? `Filled in from your inverter: ${list(exact)}. ` : ''}${rough.length ? `Estimated from your last few days of readings: ${list(rough)}. Correct ${rough.length > 1 ? 'them' : 'it'} if you know the real size. ` : ''}Save to use ${exact.length + rough.length > 1 ? 'them' : 'it'}.`;
-  } catch (e) { $('settings-msg').textContent = e.message; }
-  $('settings').showModal();
-  $('settings').scrollTop = 0;
+  } catch (e) { if (e instanceof SignedOut) return signedOut(e.message); $('settings-msg').textContent = e.message; }
+  f.classList.remove('loading');
 }
+// The phone's own position gives a better weather forecast than a city name. Only the rough area is kept.
+$('use-location').addEventListener('click', () => {
+  const f = $('settings-form').elements, note = $('loc-note');
+  if (!navigator.geolocation) { note.textContent = 'This phone does not share its location with the app. Type your city instead.'; return; }
+  note.textContent = 'Finding where you are…';
+  navigator.geolocation.getCurrentPosition((p) => {
+    f.latitude.value = p.coords.latitude.toFixed(2); f.longitude.value = p.coords.longitude.toFixed(2);
+    note.textContent = 'Found. Save to use it for the forecast. Only the rough area, about 1 km, is kept.';
+  }, (e) => {
+    note.textContent = e.code === 1 ? 'Location is blocked. Allow it for Knox Solar in your phone settings, or type your city.' : 'Could not find your location. Type your city instead.';
+  }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+});
+
+// A first walk through the app, one tap at a time.
+const TOUR = [
+  ['#hero', 'The answer comes first', 'This line always says what is running the house: the sun, the battery or WAPDA.'],
+  ['#use-block', 'The picture', 'Moving dots show where the power is going. A thicker pipe carries more.'],
+  ['.seg[data-group=now]', 'Two short pages', 'Right now shows this moment. Ahead shows the next 36 hours, so you can plan heavy appliances.'],
+  ['#tabs', 'The sections', 'Days is your history. Inverter holds its settings. Alerts lists what happened while you were away.'],
+  ['#plant-btn', 'Your inverter', 'Tap the name to see every inverter on your account and switch between them.'],
+  ['#open-settings', 'Your details', 'Add your panel size, battery size and location here. The forecast gets better with them.'],
+];
+let tourAt = -1;
+function tour(i) {
+  if (i === 0 && (document.querySelector('dialog[open]') || !plan || tourAt >= 0)) return;
+  if (i >= TOUR.length) return endTour();
+  tourAt = i;
+  if (i === 0) { setSub('now', 'live', false); show('now'); }
+  const [sel, head, text] = TOUR[i], el = document.querySelector(sel);
+  if (!el || !el.getBoundingClientRect().width) return tour(i + 1);
+  $('tour').hidden = false; document.body.classList.add('touring');
+  $('tour-step').textContent = `${i + 1} of ${TOUR.length}`; $('tour-title').textContent = head; $('tour-text').textContent = text;
+  $('tour-next').textContent = i === TOUR.length - 1 ? 'Done' : 'Next';
+  const pinned = getComputedStyle(el).position === 'fixed' || !!el.closest('.appbar, .tabs');
+  if (!pinned) scrollTo(0, Math.max(0, el.getBoundingClientRect().top + scrollY - (el.closest('.sub') ? 138 : 76))); // clear of the pinned header and page buttons
+  requestAnimationFrame(() => {
+    const r = el.getBoundingClientRect(), pad = 6, ring = $('tour-ring').style, card = $('tour-card'), h = card.offsetHeight;
+    const top = Math.max(4, r.top - pad);
+    let bottom = Math.min(innerHeight - 4, r.bottom + pad);
+    const above = top - 14 - h >= 8;
+    // Something taller than the screen is lit only as far as leaves room for the words.
+    if (!above && bottom + 14 + h > innerHeight - 8) bottom = Math.max(top + 90, innerHeight - h - 30);
+    Object.assign(ring, { top: `${top}px`, left: `${Math.max(4, r.left - pad)}px`, width: `${Math.min(innerWidth - 8, r.width + 2 * pad)}px`, height: `${bottom - top}px` });
+    card.style.top = `${bottom + 14 + h <= innerHeight - 8 ? bottom + 14 : above ? top - 14 - h : innerHeight - h - 8}px`;
+    $('tour-next').focus({ preventScroll: true });
+  });
+}
+function endTour() { tourAt = -1; store.set('toured', '1'); $('tour').hidden = true; document.body.classList.remove('touring'); scrollTo(0, 0); }
+$('tour-next').addEventListener('click', () => tour(tourAt + 1));
+$('tour-skip').addEventListener('click', endTour);
+$('tour').addEventListener('keydown', (e) => { if (e.key === 'Escape') endTour(); });
+$('tour-again').addEventListener('click', () => { $('settings').close(); tourAt = -1; tour(0); });
+addEventListener('resize', () => { if (tourAt >= 0) tour(tourAt); });
+
 $('settings-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const v = Object.fromEntries(new FormData(ev.target)), num = (x) => (x === '' || x == null ? null : Number(x));
@@ -606,7 +772,7 @@ async function forgetPhone() {
 function signedOut(message = '') {
   session = ''; plan = null; alerts = []; chat = []; trouble = null; dayIndex = null; inv = null; invError = ''; otherDay = null; devices = null; devError = ''; alertsLoaded = false;
   Object.assign(push, { server: null, phone: null, error: '', checked: false });
-  for (const k of ['session', 'plan', 'lastAlertId', 'tab']) store.set(k, null);
+  for (const k of ['session', 'plan', 'inv', 'lastAlertId', 'tab']) store.set(k, null);
   $('msgs').textContent = ''; $('suggest').hidden = false;
   for (const id of FILLED) $(id).textContent = '';
   $('plug-form').reset(); $('plug-msg').textContent = '';
@@ -678,6 +844,8 @@ async function start() {
   $('account-row').hidden = session === 'demo'; $('demo-row').hidden = session !== 'demo';
   const last = store.get('tab');
   show(['days', 'alerts', 'inverter'].includes(last) || (last === 'ask' && health.ai) ? last : 'now');
+  // What this phone last knew about the inverter is shown at once, and checked in the background.
+  if (!inv && session !== 'demo') { try { const kept = JSON.parse(store.get('inv') || 'null'); if (kept?.device) { kept.at = 0; kept.loading = false; for (const c of kept.controls ?? []) c.asking = false; inv = kept; } } catch { /* start without it */ } }
   await Promise.all([refresh(), loadPush()]);
 }
 if (session) start(); else signedOut();
