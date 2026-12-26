@@ -30,7 +30,7 @@ let inv = null, invError = '', otherDay = null, devices = null, devError = '', a
 // Grey shapes where the content will be, while the inverter is being asked.
 const sk = (w, h = 16) => `<span class="skel" aria-hidden="true" style="width:${w};height:${h}px"></span>`;
 const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
-const FILLED = ['use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices'];
+const FILLED = ['use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'more', 'faults', 'device', 'readings', 'locked', 'devices', 'advanced'];
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = sk('100%', 264);
@@ -207,8 +207,12 @@ const CHARGE = { solaronly: 'Only the sun charges the battery', solar: 'The sun 
 const power = () => inv?.controls?.find((c) => c.kind === 'power' && c.options.some((o) => MODES[o.mode]));
 const chosen = (c) => c?.options.find((o) => o.value === c.value);
 // One-button actions such as "restore defaults" are not settings to look at.
-const viewOnly = (c) => !c.kind && c.options.length !== 1;
-const optionName = (c, o) => (c.kind === 'power' && MODES[o.mode]?.name) || (c.kind === 'charge' && CHARGE[o.mode]) || o.label;
+const viewOnly = (c) => !c.level && c.options.length !== 1;
+const advanced = () => (inv?.controls ?? []).filter((c) => c.level === 'advanced').sort((a, b) => !!b.role - !!a.role);
+const ROLE = { return: 'Go back to the battery at', leave: 'Leave the battery for WAPDA at' };
+const title = (c) => (c.kind === 'charge' ? 'What charges the battery' : ROLE[c.role] ?? c.name);
+const pickList = (x) => `<label class="pickone">${esc(title(x))}<select data-id="${esc(x.id)}"${x.value === undefined ? ' disabled' : ''}>${chosen(x) ? '' : `<option value="">${x.value === undefined ? 'Asking the inverter' : 'Unknown'}</option>`}${x.options.map((o) => `<option value="${esc(o.value)}"${o.value === x.value ? ' selected' : ''}>${esc(optionName(x, o))}</option>`).join('')}</select></label>`;
+const optionName = (c, o) => (c.kind === 'power' && MODES[o.mode]?.name) || (c.kind === 'charge' && CHARGE[o.mode]) || (c.role && /^\d+(\.\d+)?$/.test(o.label) ? `${o.label} V` : o.label);
 function inverterHeadline() {
   const c = power(), m = MODES[chosen(c)?.mode];
   if (invError && !inv) return { title: "Can't reach the inverter", body: invError };
@@ -226,7 +230,7 @@ function renderInverter() {
     $('power').innerHTML = busy ? sk('100%', 92) + sk('100%', 92) + sk('100%', 92) : ''; $('more').innerHTML = busy ? sk('40%') + sk('100%', 48) : '';
     $('faults').innerHTML = busy ? skRows(1) : ''; $('device').innerHTML = busy ? sk('100%', 30) + sk('100%', 30) + sk('100%', 30) : '';
     $('ctl-msg').textContent = '';
-    $('power-block').hidden = $('more-block').hidden = !busy; $('readings-block').hidden = $('locked-block').hidden = true;
+    $('power-block').hidden = $('more-block').hidden = !busy; $('readings-block').hidden = $('locked-block').hidden = $('advanced-block').hidden = true;
     return;
   }
   $('power-block').hidden = $('readings-block').hidden = $('locked-block').hidden = false;
@@ -238,7 +242,10 @@ function renderInverter() {
   }).join('') : `<p class="none">${inv.controls === null ? 'Knox did not answer. Try again in a minute.' : 'This inverter or account does not allow changes over the internet. Use the buttons on the inverter.'}</p>`;
   const more = (inv.controls ?? []).filter((x) => x.kind && x !== c);
   $('more-block').hidden = !more.length;
-  $('more').innerHTML = more.map((x) => `<label class="pickone">${esc(x.kind === 'charge' ? 'What charges the battery' : x.name)}<select data-id="${esc(x.id)}"${x.value === undefined ? ' disabled' : ''}>${chosen(x) ? '' : `<option value="">${x.value === undefined ? 'Asking the inverter' : 'Unknown'}</option>`}${x.options.map((o) => `<option value="${esc(o.value)}"${o.value === x.value ? ' selected' : ''}>${esc(optionName(x, o))}</option>`).join('')}</select></label>`).join('');
+  $('more').innerHTML = more.map(pickList).join('');
+  const adv = advanced();
+  $('advanced-block').hidden = !adv.length || session === 'demo';
+  $('advanced').innerHTML = $('advanced-block').open ? adv.map(pickList).join('') : '';
   $('faults').innerHTML = inv.faults === null ? '<li class="none" style="display:block">Knox did not answer.</li>' : inv.faults.length ? inv.faults.map((f) => `<li class="${f.open ? 'critical' : ''}"><time><b>${esc(plan && f.at ? dayName(f.at) : f.at.slice(0, 10))}</b>${f.at.length > 15 ? hm(f.at.slice(11, 16)) : ''}</time><div><h3>${esc(f.text)}</h3><p>${f.open ? 'Still active.' : 'Over.'}</p></div></li>`).join('') : '<li class="none" style="display:block">The inverter has not reported any.</li>';
   $('device').innerHTML = [['Status', inv.device.online === null ? 'Unknown' : inv.device.online ? 'Online' : 'Offline'], ['Serial number', inv.device.serial], ['Wi-Fi plug', inv.device.plug], ['Plug firmware', inv.device.firmware]].filter(([, v]) => v).map(([k, v]) => row(k, v)).join('');
   $('readings').innerHTML = inv.readings.map((x) => row(x.name, `${x.value}${x.unit ? ` ${x.unit}` : ''}`)).join('');
@@ -268,6 +275,9 @@ async function loadInverter() {
   await readValues([...(c ? [c] : []), ...(inv.controls ?? []).filter((x) => x.kind && x !== c)], mine);
 }
 $('locked-block').addEventListener('toggle', () => { if ($('locked-block').open && inv) readValues((inv.controls ?? []).filter(viewOnly), inv); });
+
+$('advanced-block').addEventListener('toggle', () => { if ($('advanced-block').open && inv) { renderInverter(); readValues(advanced(), inv); } });
+$('advanced').addEventListener('change', (e) => { if (e.target.value) change(e.target.dataset.id, e.target.value); });
 
 // Every plug and inverter on the Knox account
 function renderDevices() {
@@ -323,8 +333,16 @@ async function change(id, value) {
   const c = inv?.controls?.find((x) => x.id === id), o = c?.options.find((x) => x.value === value), msg = $('ctl-msg');
   if (!o || o.value === c.value) return;
   const name = optionName(c, o), m = c.kind === 'power' ? MODES[o.mode] : null;
-  if (!(await confirmFirst(c.kind === 'power' ? `Switch to ${name}?` : `Change to “${name}”?`, `${m ? m.ask : c.kind === 'charge' && o.mode && o.mode !== 'solaronly' ? 'Charging from WAPDA adds to your bill.' : 'This changes the setting on the inverter itself.'}${c.kind === 'power' ? ' Lights may flicker for a moment.' : ''}`, c.kind === 'power' ? `Switch to ${name}` : 'Change it'))) return renderInverter();
-  document.querySelectorAll('#power button,#more select').forEach((b) => { b.disabled = true; });
+  const was = chosen(c) ? optionName(c, chosen(c)) : 'unknown';
+  const risk = c.role === 'return' ? 'A lower value lets the battery take over sooner after a spell on WAPDA. If the inverter starts switching back and forth, set it higher again.'
+    : c.role === 'leave' ? 'A lower value uses more of the battery before WAPDA comes on, and drains it deeper. Check what your battery allows.'
+    : /current/i.test(c.name) ? 'More current than your battery or wiring is made for can damage them.'
+    : 'This changes the setting on the inverter itself.';
+  const ask = c.level === 'advanced'
+    ? [`Change “${title(c)}”?`, `From ${was} to ${name}. ${risk}`, `Set to ${name}`]
+    : [c.kind === 'power' ? `Switch to ${name}?` : `Change to “${name}”?`, `${m ? m.ask : c.kind === 'charge' && o.mode && o.mode !== 'solaronly' ? 'Charging from WAPDA adds to your bill.' : 'This changes the setting on the inverter itself.'}${c.kind === 'power' ? ' Lights may flicker for a moment.' : ''}`, c.kind === 'power' ? `Switch to ${name}` : 'Change it'];
+  if (!(await confirmFirst(...ask))) return renderInverter();
+  document.querySelectorAll('#power button,#more select,#advanced select').forEach((b) => { b.disabled = true; });
   msg.className = 'note'; msg.textContent = 'Telling the inverter. This can take up to a minute.';
   try {
     const r = await api('/api/control', { method: 'PUT', body: { id, value }, timeout: 115000 });

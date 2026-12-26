@@ -285,6 +285,29 @@ test('devices: listed per account, another plug can be added and chosen, the dem
   } finally { await a.close(); }
 });
 
+test('advanced settings: changed from the inverter\'s own list, guarded, and the risky ones stay locked', async () => {
+  const a = await boot(), back = 'bat_battery_dischargevoltage', leave = 'bat_battery_charging_voltage';
+  try {
+    const t = await a.login('ali'), cs = (await a.call('GET /api/inverter', t)).json.controls, by = (id: string) => cs.find((c: any) => c.id === id);
+    assert.deepEqual([by(back).level, by(back).role, by(leave).role, by('bse_output_source_priority').level], ['advanced', 'return', 'leave', 'everyday']);
+    for (const id of ['gd_bse_output_frequency', 'std_feed', 'sys_set_default', 'bat_type', 'bat_charging_bulk_voltage', 'bat_max_charging_current']) {
+      assert.equal(by(id).level, null, id);
+      assert.equal((await a.call('PUT /api/control', t, { id, value: by(id).options[0]?.value ?? '30' })).status, 403, id);
+    }
+    assert.deepEqual((await a.call('PUT /api/control', t, { id: back, value: '260' })).json, { value: '260', confirmed: true });
+    let r = await a.call('PUT /api/control', t, { id: back, value: '250' });
+    assert.equal(r.status, 409); assert.match(r.json.error, /at least 3 V between leaving the battery \(23 V\) and going back to it \(25 V\)/);
+    r = await a.call('PUT /api/control', t, { id: leave, value: '240' });
+    assert.equal(r.status, 409); assert.match(r.json.error, /24 V.*26 V/);
+    assert.equal((await a.call('PUT /api/control', t, { id: leave, value: '220' })).status, 200);
+    assert.equal((await a.call('PUT /api/control', t, { id: back, value: '250' })).status, 200, 'now there is room');
+    assert.equal((await a.call('PUT /api/control', t, { id: back, value: '000' })).status, 200, 'FULL is always allowed');
+    assert.equal((await a.call('PUT /api/control', t, { id: back, value: '255' })).status, 403, 'only values from the list');
+    assert.equal((await a.call('PUT /api/control', 'demo', { id: back, value: '260' })).status, 403);
+    assert.ok(a.asked.filter((x) => x === 'ali ctrlDevice').length === 4, 'refused changes never reach the inverter');
+  } finally { await a.close(); }
+});
+
 test('any past day can be opened', async () => {
   const a = await boot();
   try {

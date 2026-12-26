@@ -235,3 +235,5 @@ body[data-loading] #lede{padding:0;margin:12px 0 18px}
 #devices h3{font-size:1.05rem;font-weight:650;margin:6px 0}
 #plug-form{display:grid;gap:16px;padding:4px 0 10px}
 #plug-msg.good{color:var(--ink)}
+#advanced{display:grid;gap:16px;padding-bottom:10px}
+#advanced-block{margin-top:-14px}

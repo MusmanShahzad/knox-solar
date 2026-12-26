@@ -342,7 +342,7 @@ export class InverterClient {
 
   /** Sends one change. Returns true when the inverter took it, null when nobody confirmed. */
   async writeControl(c: Control, value: string): Promise<true | null> {
-    if (!c.kind || !c.options.some((o) => o.value === value)) throw new ApiError('Not allowed');
+    if (!c.level || !c.options.some((o) => o.value === value)) throw new ApiError('Not allowed');
     this.cache.delete(`ctrl:${c.id}`); this.cache.delete('live');
     const r = await this.t.call('ctrlDevice', { ...InverterClient.dev(await this.chain()), id: c.id, val: value }, true);
     if (Number(r?.status) === 1) throw new ApiError('ctrlDevice: the inverter refused');

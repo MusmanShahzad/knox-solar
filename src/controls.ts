@@ -1,9 +1,11 @@
 /**
  * The inverter's own settings, through the documented calls queryDeviceCtrlField and ctrlDevice.
  *
- * Only choices that cannot hurt the battery or the house can be changed here: which source runs the house, which source
- * charges the battery, and the buzzer and screen. Voltages, currents and battery type are shown but never written: a wrong
- * value there can ruin a battery, so they stay with the installer and the inverter's own panel.
+ * Everyday choices are which source runs the house, which source charges the battery, and the buzzer and screen.
+ * Advanced ones are the inverter's other settings that come with a fixed list of choices, such as the voltages at which
+ * it moves between battery and WAPDA: changed only after a plain warning, and only to a value from the inverter's own list.
+ * Never written from here: typed-in values (their format is not documented), battery type, output voltage and frequency,
+ * feeding the grid, country rules, the clock, and one-button resets. Those stay with the installer and the Knox app.
  */
 import { ApiError } from './transport.js';
 
@@ -11,7 +13,22 @@ export type Kind = 'power' | 'charge' | 'comfort';
 /** What a choice means, whatever this model calls it. */
 export type Mode = 'battery' | 'solar' | 'wapda' | 'solarwapda' | 'solaronly' | null;
 export interface Option { value: string; label: string; mode: Mode }
-export interface Control { id: string; name: string; unit: string; kind: Kind | null; options: Option[] }
+export type Level = 'everyday' | 'advanced' | null;
+/** The two voltages that move the house between battery and WAPDA. */
+export type Role = 'return' | 'leave';
+export interface Control { id: string; name: string; unit: string; kind: Kind | null; level: Level; role?: Role; options: Option[] }
+
+const plain = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+export function levelOf(id: string, name: string, choices: number, kind: Kind | null): Level {
+  if (choices < 2) return null;
+  if (kind) return 'everyday';
+  if (/default|reset|regulation|date|rating|frequency|battery type|output voltage|feed/.test(plain(name)) || /^sys_|reset|regulations|date_time/.test(id)) return null;
+  return 'advanced';
+}
+export function roleOf(name: string): Role | undefined {
+  const n = plain(name);
+  return /back to discharge|redischarge|back to battery/.test(n) ? 'return' : /back to grid|back to utility|recharge voltage|comeback utility/.test(n) ? 'leave' : undefined;
+}
 
 export function kindOf(id: string, name: string): Kind | null {
   const n = name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
@@ -45,7 +62,8 @@ export function parseControls(raw: any): Control[] {
     const items = (Array.isArray(f.item) ? f.item : []).filter((x: any) => x && x.key !== undefined);
     // Settings without a fixed list of choices are never writable.
     const kind = items.length > 1 ? kindOf(f.id, f.name) : null;
-    out.push({ id: f.id, name: f.name.trim(), unit: String(f.unit ?? ''), kind, options: items.map((x: any) => ({ value: String(x.key), label: String(x.val ?? x.key), mode: modeOf(kind, String(x.val ?? '')) })) });
+    const level = levelOf(f.id, f.name, items.length, kind), role = level === 'advanced' ? roleOf(f.name) : undefined;
+    out.push({ id: f.id, name: f.name.trim(), unit: String(f.unit ?? ''), kind, level, ...(role ? { role } : {}), options: items.map((x: any) => ({ value: String(x.key), label: String(x.val ?? x.key), mode: modeOf(kind, String(x.val ?? '')) })) });
   }
   return out;
 }

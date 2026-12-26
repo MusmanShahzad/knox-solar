@@ -123,6 +123,11 @@ const MOCK_FIELDS: Array<{ id: string; name: string; unit?: string; item?: Array
   { id: 'ctl_buzzer', name: 'Buzzer alarm', item: [{ key: '0', val: 'Off' }, { key: '1', val: 'On' }], now: '1' },
   { id: 'bat_max_charging_current', name: 'Max charging current', unit: 'A', now: '60' },
   { id: 'bat_charging_bulk_voltage', name: 'Bulk charging voltage', unit: 'V', now: '28.2' },
+  { id: 'bat_battery_charging_voltage', name: 'Back To Grid Voltage', item: [{ key: '220', val: '22.0' }, { key: '230', val: '23.0' }, { key: '240', val: '24.0' }], now: '23.0' },
+  { id: 'bat_battery_dischargevoltage', name: 'Back To Discharge Voltage', item: [{ key: '000', val: 'FULL' }, { key: '250', val: '25.0' }, { key: '260', val: '26.0' }, { key: '270', val: '27.0' }], now: '27.0' },
+  { id: 'gd_bse_output_frequency', name: 'AC Output Rating Frequency', item: [{ key: '50', val: '50.0' }, { key: '60', val: '60.0' }], now: '50.0' },
+  { id: 'std_feed', name: 'Solar Feed To Grid', item: [{ key: '68', val: 'Disable' }, { key: '69', val: 'Enable' }], now: 'Disable' },
+  { id: 'sys_set_default', name: 'Restore To The Default', item: [{ key: '49', val: 'Restore To The Default' }], now: '' },
   { id: 'bat_type', name: 'Battery type', item: [{ key: '0', val: 'AGM' }, { key: '1', val: 'Flooded' }, { key: '2', val: 'User' }], now: '2' },
 ];
 

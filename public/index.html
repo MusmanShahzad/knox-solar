@@ -65,6 +65,10 @@
     <div class="col">
       <section id="power-block"><h2>What runs the house</h2><div class="choices" id="power"></div></section>
       <section id="more-block"><h2>Other settings</h2><div id="more"></div></section>
+      <details id="advanced-block"><summary>Advanced settings</summary>
+        <p class="none">These change how the inverter itself behaves. A wrong battery voltage or current can shorten the battery's life, so change one thing at a time and ask your installer if unsure.</p>
+        <div id="advanced"></div>
+      </details>
       <p class="formerror" id="ctl-msg" role="status"></p>
     </div>
     <div class="col">
@@ -82,7 +86,7 @@
       <section><h2>Faults</h2><ol class="timetable" id="faults"></ol></section>
       <section><h2>Details</h2><dl class="table" id="device"></dl>
         <details id="readings-block"><summary>All readings</summary><dl class="table" id="readings"></dl></details>
-        <details id="locked-block"><summary>Battery and voltage settings</summary><p class="none">These are shown but can't be changed here, because a wrong value can damage the battery. Ask your installer, or use the buttons on the inverter.</p><dl class="table" id="locked"></dl></details>
+        <details id="locked-block"><summary>Settings you can only look at</summary><p class="none">These stay with your installer and the Knox app: a wrong value can damage the battery or your appliances.</p><dl class="table" id="locked"></dl></details>
       </section>
     </div>
   </section>

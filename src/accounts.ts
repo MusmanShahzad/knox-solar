@@ -211,8 +211,16 @@ export class Accounts {
 
   /** Changes one inverter setting, checks that it took, and tells every phone on the account. */
   async setControl(u: User, id: unknown, value: unknown): Promise<{ value: string | null; confirmed: boolean }> {
-    const c = (await u.inverter.controls()).find((x) => x.id === id), o = c?.options.find((x) => x.value === value);
-    if (!c || !c.kind || !o) throw new HttpError(403, 'That setting cannot be changed from here.');
+    const all = await u.inverter.controls(), c = all.find((x) => x.id === id), o = c?.options.find((x) => x.value === value);
+    if (!c || !c.level || !o) throw new HttpError(403, 'That setting cannot be changed from here.');
+    // Too little room between the two voltages makes the inverter flip between battery and WAPDA.
+    const other = c.role && all.find((x) => x.role && x.role !== c.role), mine = parseFloat(o.label);
+    if (other && Number.isFinite(mine)) {
+      const now = await u.inverter.readControl(other), theirs = parseFloat(other.options.find((x) => x.value === now)?.label ?? '');
+      if (!Number.isFinite(theirs)) throw new HttpError(409, 'The inverter did not say what its other battery voltage is set to, so this cannot be checked. Try again in a minute.');
+      const [back, leave] = c.role === 'return' ? [mine, theirs] : [theirs, mine];
+      if (back - leave < 3) throw new HttpError(409, `Keep at least 3 V between leaving the battery (${leave} V) and going back to it (${back} V), or the inverter will keep switching.`);
+    }
     if ((await this.o.store.count(`ctrl:${u.id}`, 3600)) > 12) throw new HttpError(429, 'That is a lot of changes. Wait an hour and try again.');
     let took: true | null = null;
     try { took = await u.inverter.writeControl(c, o.value); } catch (e) {

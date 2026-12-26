@@ -50,7 +50,7 @@ You need a Knox hybrid inverter with its Wi-Fi plug online.
 
 **Alerts or the widget stopped?** On Xiaomi, Oppo, Vivo, Infinix and Tecno phones, allow Knox Solar to run in the background in the battery settings.
 
-**What can it change on my inverter?** Only what runs the house, what charges the battery, and the buzzer and screen light. It always asks first, checks that the inverter took the change, and tells every phone on the account. Battery type, voltages and currents are shown but can't be changed, because a wrong value can ruin a battery. It never changes anything by itself.
+**What can it change on my inverter?** Only what runs the house, what charges the battery, and the buzzer and screen light. It always asks first, checks that the inverter took the change, and tells every phone on the account. Under **Advanced settings** you can also change the inverter's other list-based settings, such as the voltages at which it moves between battery and WAPDA, each after a plain warning. Battery type, output voltage and frequency, feeding the grid, typed-in voltages and resets are shown but can't be changed here. It never changes anything by itself.
 
 **It says my inverter does not allow changes?** Some models and accounts are locked by Knox or the installer. Use the buttons on the inverter.
 
