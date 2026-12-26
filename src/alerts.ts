@@ -5,6 +5,7 @@
 import type { Plan } from './plan.js';
 import type { GridSpan } from './planner.js';
 import { Naive, fmtFull, hourOf, parseNaive } from './naive.js';
+import { waitingForVolts } from './voice.js';
 
 export type AlertLevel = 'info' | 'warn' | 'critical';
 
@@ -28,8 +29,35 @@ export function evaluateAlerts(plan: Plan, now: Naive): Candidate[] {
     out.push({ key: 'stale', level: 'warn', title: 'No fresh inverter data', text: `The last reading is ${l.ageMin} min old. Check the inverter's Wi-Fi / data logger.`, cooldownMin: 180 });
   }
 
+  // An inverter that holds a charged battery back until it has recharged: say it once, not every hour and a half.
+  const held = !!l && !l.onBattery && l.ageMin <= 20 && waitingForVolts(l);
+  if (held && l) {
+    const span = plan.today.gridSpans[plan.today.gridSpans.length - 1], volts = `The inverter goes back to the battery at ${l.returnV!.toFixed(1)} V and it is at ${l.battV!.toFixed(1)} V.`;
+    if (span && span.minutes >= 120) out.push({ key: 'held', level: 'warn', title: 'On WAPDA with charge in the battery', text: `WAPDA has carried the house for ${Math.round(span.minutes / 60)} hours with the battery at ${Math.round(l.battPct ?? 0)}%. ${volts}`, cooldownMin: 12 * 60 });
+    if (hourOf(now) >= 17 && hourOf(now) < 21) out.push({ key: 'held-tonight', level: 'warn', title: 'Tonight will run on WAPDA', text: `The battery did not charge up enough today. ${volts} It will stay on WAPDA until the sun charges it tomorrow.`, cooldownMin: 20 * 60 });
+  }
+
+  // The inverter's own fault log: each new entry once.
+  for (const f of plan.watch.faults ?? []) {
+    const at = parseNaive(f.at);
+    if (at === null || now - at > 86400 || at - now > 3600) continue;
+    const hint = /too high|over ?volt/i.test(f.text) ? ' If it repeats, show your installer: the charging voltage may not suit the battery.' : /under|low/i.test(f.text) ? ' The battery ran very low.' : /short|temperature|overload/i.test(f.text) ? ' Check what was switched on at that time.' : '';
+    out.push({ key: `fault:${f.at}:${f.text.slice(0, 40)}`, level: f.open ? 'critical' : 'warn', title: f.open ? 'Inverter fault' : 'The inverter reported a fault', text: `${f.text}, at ${t(f.at).slice(0, 5)}.${f.open ? ' It is still active.' : ''}${hint}`, cooldownMin: 14 * 24 * 60 });
+  }
+
+  // Flipping between battery and WAPDA wears the inverter and flickers the lights.
+  if (plan.watch.swaps >= 6) out.push({ key: 'swapping', level: 'warn', title: 'The inverter keeps switching', text: `It moved between battery and WAPDA ${plan.watch.swaps} times in three hours. If "Go back to the battery at" was lowered, set it higher again.`, cooldownMin: 6 * 60 });
+
+  // The battery outside the voltages its own settings allow.
+  const set = (name: string) => { const v = Object.entries(plan.watch.setup).find(([k]) => k.toLowerCase().replace(/[^a-z]/g, '') === name)?.[1]; const n = Number(v); return v !== undefined && Number.isFinite(n) && n > 0 ? n : null; };
+  const bulk = set('batterybulkvoltage'), under = set('batteryundervoltage');
+  if (l && l.ageMin <= 20 && l.battV !== null) {
+    if (bulk !== null && l.battV > bulk + 0.4) out.push({ key: 'volts-high', level: 'critical', title: 'Battery voltage is above its limit', text: `The battery is at ${l.battV.toFixed(1)} V and charging should stop at ${bulk.toFixed(1)} V. If this repeats, call your installer.`, cooldownMin: 6 * 60 });
+    if (under !== null && l.battV < under + 1.5) out.push({ key: 'volts-low', level: 'critical', title: 'Battery is almost empty', text: `The battery is at ${l.battV.toFixed(1)} V. The inverter shuts down at ${under.toFixed(1)} V. Switch off what you can.`, cooldownMin: 3 * 60 });
+  }
+
   // WAPDA actually feeding the load for a while.
-  if (l && !l.onBattery && l.ageMin <= 20) {
+  if (l && !l.onBattery && l.ageMin <= 20 && !held) {
     const span = plan.today.gridSpans[plan.today.gridSpans.length - 1];
     if (span && span.minutes >= 10) {
       out.push({
@@ -101,10 +129,13 @@ export class AlertCenter {
   // Seeded from the clock so ids keep rising across restarts: the phone remembers the last id it saw.
   private seq = Date.now();
   private events: AlertEvent[] = [];
+  /** Inverter settings as last seen, to notice a change made anywhere: here, in the Knox app or on the inverter. */
+  private setup: Record<string, string> | null = null;
   constructor(private readonly notifiers: Notifier[] = [], private readonly onError: (m: string) => void = () => {}) {}
 
-  export() { return { events: this.events, last: Object.fromEntries(this.last) }; }
-  import(s: { events?: AlertEvent[]; last?: Record<string, number> } | undefined): void {
+  export() { return { events: this.events, last: Object.fromEntries(this.last), ...(this.setup ? { setup: this.setup } : {}) }; }
+  import(s: { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string> } | undefined): void {
+    this.setup = s?.setup && typeof s.setup === 'object' ? { ...s.setup } : null;
     this.events = Array.isArray(s?.events) ? [...s.events] : [];
     this.last = new Map(Object.entries(s?.last ?? {}));
   }
@@ -114,6 +145,16 @@ export class AlertCenter {
   /** Fire every candidate whose cooldown has expired. Returns what fired. */
   async process(plan: Plan, now: Naive): Promise<AlertEvent[]> {
     const fired: AlertEvent[] = [];
+    // Old keys are of no use once their cooldown is long over.
+    for (const [k, at] of this.last) if (now - at > 30 * 86400) this.last.delete(k);
+    const seen = plan.watch.setup;
+    if (Object.keys(seen).length) {
+      for (const [name, v] of Object.entries(seen)) {
+        const was = this.setup?.[name];
+        if (was !== undefined && was !== v) fired.push(await this.emit('warn', 'An inverter setting was changed', `${name} went from ${was} to ${v}. If nobody in the house did this, ask your installer.`, 'setup', now));
+      }
+      this.setup = { ...(this.setup ?? {}), ...seen };
+    }
     for (const c of evaluateAlerts(plan, now)) {
       const prev = this.last.get(c.key);
       if (prev !== undefined && now - prev < c.cooldownMin * 60) continue;

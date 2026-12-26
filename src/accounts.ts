@@ -19,7 +19,7 @@ export const KEEP_S = 90 * DAY;
 const PARTS = ['login', 'settings', 'devices', 'alerts'] as const;
 
 interface Login { user: string; pass: string; zone: string; refused?: boolean }
-type AlertState = { events?: AlertEvent[]; last?: Record<string, number> };
+type AlertState = { events?: AlertEvent[]; last?: Record<string, number>; setup?: Record<string, string> };
 
 /** One signed-in user's working set. */
 export interface User {

@@ -113,3 +113,40 @@ test('an inverter that waits for the battery to recharge: the forecast waits too
   assert.deepEqual(voltageRule(s, days, { ...v(50, 90), returnV: null }).rule, null, 'models without the setting are left alone');
   assert.equal(voltageRule(s, days, v(50, 90)).rule?.locked, false);
 });
+
+test('the scheduled check watches the inverter by itself', async () => {
+  const { AlertCenter, evaluateAlerts } = await import('./alerts.js'), { countSwaps, setupFrom } = await import('./plan.js');
+  const now = n('2026-12-25 17:40:00');
+  // On WAPDA since 3 pm with 90% in the battery, waiting for 52 V.
+  const rows = Array.from({ length: 32 }, (_, k) => { const m = 15 * 60 + k * 5; return row(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 236, 0, 0, 50.0, 90, 0, 0, 240); });
+  const today = history(...rows);
+  const make = (extra: object = {}) => composePlan({ settings: settings(), now, today, yesterday: [], dayBefore: [], live: today.at(-1)!, forecast: null, location: null, weatherError: null, ...extra });
+  const keys = (p: ReturnType<typeof make>) => evaluateAlerts(p, now).map((c) => c.key.split(':')[0]);
+  const base = make();
+  assert.deepEqual(keys(base).filter((k) => k !== 'grid-forecast'), ['held', 'held-tonight'], 'one calm alert instead of "WAPDA is feeding the house" every 90 minutes');
+  assert.match(evaluateAlerts(base, now)[0].text, /3 hours with the battery at 90%.*52\.0 V.*50\.0 V/);
+
+  const faults = [{ text: 'Battery voltage is too high', at: '2026-12-25 16:10:00', open: false }, { text: 'Fan locked', at: '2026-12-25 17:30:00', open: true }, { text: 'Old one', at: '2026-12-20 10:00:00', open: false }];
+  const f = evaluateAlerts(make({ faults }), now).filter((c) => c.key.startsWith('fault'));
+  assert.deepEqual(f.map((c) => [c.level, c.title]), [['warn', 'The inverter reported a fault'], ['critical', 'Inverter fault']]);
+  assert.match(f[0].text, /too high, at 16:10\. If it repeats, show your installer/);
+
+  assert.ok(keys(make({ setup: { 'Battery bulk voltage': '49.0', 'Battery under voltage': '40.8' } })).includes('volts-high'));
+  assert.ok(keys(make({ setup: { 'Battery bulk voltage': '54.0', 'Battery under voltage': '49.0' } })).includes('volts-low'));
+  assert.ok(!keys(make({ setup: { 'Battery bulk voltage': '54.0', 'Battery under voltage': '40.8' } })).some((k) => k.startsWith('volts')));
+
+  // Battery and WAPDA taking turns; sunny stretches in between are not hand-overs.
+  const flip = history(...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => (k % 2 ? row(`16:${String(k * 5).padStart(2, '0')}`, 236, 0, 0, 47.2, 62, 0, 0, 240) : row(`16:${String(k * 5).padStart(2, '0')}`, 236, 0, 0, 49, 80, 5, 0, 240))));
+  assert.equal(countSwaps(flip, n('2026-12-25 15:00:00')), 7);
+  assert.equal(countSwaps(history(row('16:00', 236, 900, 0, 51, 95, 0, 8, 300), row('16:05', 236, 0, 0, 49, 80, 5, 0, 240), row('16:10', 236, 900, 0, 51, 95, 0, 8, 300)), 0), 0);
+  assert.ok(keys(composePlan({ settings: settings(), now: n('2026-12-25 16:40:00'), today: flip, yesterday: [], dayBefore: [], live: flip.at(-1)!, forecast: null, location: null, weatherError: null })).includes('swapping'));
+
+  // A setting changed anywhere is noticed on the next check; the first look only remembers.
+  assert.deepEqual(setupFrom({ 'Battery bulk voltage': { value: '54.0', unit: 'V' }, 'Grid voltage': { value: '236', unit: 'V' } }), { 'Battery bulk voltage': '54.0' });
+  const center = new AlertCenter(), quiet = { ...make({ setup: { 'Battery bulk voltage': '54.0' } }), latest: null };
+  assert.equal((await center.process(quiet, now)).filter((e) => e.key === 'setup').length, 0);
+  const again = new AlertCenter(); again.import(JSON.parse(JSON.stringify(center.export())));
+  const changed = (await again.process({ ...quiet, watch: { ...quiet.watch, setup: { 'Battery bulk voltage': '56.4' } } }, now + 900)).filter((e) => e.key === 'setup');
+  assert.deepEqual(changed.map((e) => e.text), ['Battery bulk voltage went from 54.0 to 56.4. If nobody in the house did this, ask your installer.']);
+  assert.equal((await again.process({ ...quiet, watch: { ...quiet.watch, setup: { 'Battery bulk voltage': '56.4' } } }, now + 1800)).filter((e) => e.key === 'setup').length, 0);
+});

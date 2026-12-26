@@ -48,7 +48,7 @@ export const REASON: Record<GridSpan['reason'], string> = {
 };
 
 /** On WAPDA with charge to spare, because the battery has not yet climbed back to the inverter's return voltage. */
-const waitingForVolts = (l: NonNullable<Plan['latest']>) => l.returnV !== null && l.battV !== null && l.battV < l.returnV && (l.battPct ?? 0) >= 40;
+export const waitingForVolts = (l: NonNullable<Plan['latest']>) => l.returnV !== null && l.battV !== null && l.battV < l.returnV && (l.battPct ?? 0) >= 40;
 
 /** When the current stretch on WAPDA began, following it back across midnight. */
 function wapdaSince(today: DayReport, yesterday: DayReport): GridSpan | null {

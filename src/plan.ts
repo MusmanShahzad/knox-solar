@@ -9,7 +9,7 @@ import { Flow, flowOf, sumFlow } from './flow.js';
 import { Suggested, suggest } from './guess.js';
 import { LoadEvent, detectLoads } from './appliances.js';
 import { Action, Hero, REASON, buildActions, buildHero } from './voice.js';
-import type { InverterClient, PlantInfo } from './inverter.js';
+import { plainName, type InverterClient, type PlantInfo, type Readings } from './inverter.js';
 import type { WeatherProvider } from './weather.js';
 
 const SIM_HOURS = 36;
@@ -67,6 +67,8 @@ export interface Plan {
   unreadable: boolean;
   /** Settings the app worked out by itself because nobody entered them. */
   assumed: string[];
+  /** Things the scheduled check keeps an eye on. */
+  watch: Watch;
   assessment: Assessment;
   calibration: number;
   today: DayReport;
@@ -81,6 +83,31 @@ export interface Plan {
   actions: Action[];
   /** Last 7 days in full, oldest first. */
   days: DayDetail[];
+}
+
+export interface Watch {
+  /** The inverter's own fault log, or null when it did not answer. */
+  faults: Array<{ text: string; at: string; open: boolean }> | null;
+  /** Battery settings as the inverter reports them, to notice when someone changes one. */
+  setup: Record<string, string>;
+  /** Moves between battery and WAPDA in the last three hours. */
+  swaps: number;
+}
+const SETUP = ['batterybulkvoltage', 'batteryfloatvoltage', 'batteryrechargevoltage', 'backtodischargevoltage', 'batteryundervoltage', 'backtogridvoltage'];
+export function setupFrom(readings: Readings): Record<string, string> {
+  return Object.fromEntries(Object.entries(readings).filter(([k, r]) => SETUP.includes(plainName(k)) && r.value !== '').map(([k, r]) => [k, r.value]));
+}
+/** Real hand-overs between battery and WAPDA; the sun coming and going in between does not count. */
+export function countSwaps(samples: Sample[], since: Naive): number {
+  let last = '', n = 0;
+  for (const s of samples) {
+    if (s.ts < since) continue;
+    const st = !s.onBattery ? 'G' : (s.dischargeW ?? 0) > 50 ? 'B' : '';
+    if (!st) continue;
+    if (last && st !== last) n++;
+    last = st;
+  }
+  return n;
 }
 
 export interface PlanInputs {
@@ -100,6 +127,8 @@ export interface PlanInputs {
   /** Sizes nobody entered, worked out from the inverter: used until the person sets their own. */
   assumed?: string[];
   rule?: ReturnRule | null;
+  faults?: Watch['faults'];
+  setup?: Record<string, string>;
 }
 
 /** Everything the app shows about one day of samples. */
@@ -213,6 +242,7 @@ export function composePlan(i: PlanInputs): Plan {
     latest: liveOut,
     unreadable: !liveOut && !!i.unreadable,
     assumed: i.assumed ?? [],
+    watch: { faults: i.faults ?? null, setup: i.setup ?? {}, swaps: countSwaps([...i.yesterday, ...today], i.now - 3 * 3600) },
     assessment: assess(latest, sim, s, profile, i.now, trimW),
     calibration: Math.round(calib * 100) / 100,
     today: todayRep,
@@ -305,6 +335,7 @@ export class PlanService {
     const stored = this.d.getSettings();
     const now = this.nowN();
     const inv = this.d.inverter;
+    const faultsP = inv.faults().then((f) => f.map(({ text, at, open }) => ({ text, at, open })), () => null);
     const [t0, t1, t2, liveR, plantR, ...olderR] = await Promise.allSettled([
       inv.history(dateStr(now)), inv.history(dateStr(now - 86400)), inv.history(dateStr(now - 2 * 86400)), inv.live(), inv.plant(),
       ...[3, 4, 5, 6].map((k) => inv.history(dateStr(now - k * 86400))),
@@ -328,7 +359,7 @@ export class PlanService {
     }
 
     const plan = composePlan({
-      settings, now, assumed, rule,
+      settings, now, assumed, rule, faults: await faultsP, setup: liveR.status === 'fulfilled' ? setupFrom(liveR.value.readings) : {},
       today: t0.value,
       yesterday: t1.status === 'fulfilled' ? t1.value : [],
       dayBefore: t2.status === 'fulfilled' ? t2.value : [],

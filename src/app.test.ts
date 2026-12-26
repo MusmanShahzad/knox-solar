@@ -103,7 +103,9 @@ test('the database holds nothing readable: no username, password, hash, token or
     await a.call('POST /api/push/register', t, { token: phone, name: 'Samsung' });
     await a.accounts.tick();
     const dump = JSON.stringify([...a.writes]) + JSON.stringify(await a.store.members('users'));
-    for (const secret of ['ali', 'pw-ali', sha1('pw-ali'), t, phone, 'Rawalpindi', 'Samsung']) assert.ok(!dump.includes(secret), `found ${secret.slice(0, 12)}`);
+    for (const secret of ['pw-ali', sha1('pw-ali'), t, phone, 'Rawalpindi', 'Samsung']) assert.ok(!dump.includes(secret), `found ${secret.slice(0, 12)}`);
+    // Three letters can turn up inside encrypted text by chance, so the username is looked for as a word of its own.
+    assert.ok(!/(^|[^A-Za-z0-9+/=_-])ali([^A-Za-z0-9+/=_-]|$)/.test(dump), 'found the username');
     assert.throws(() => new Vault('w'.repeat(40)).open([...a.writes][0][0], [...a.writes][0][1]), 'useless without the right secret');
   } finally { await a.close(); }
 });
