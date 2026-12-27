@@ -4,6 +4,10 @@
 
 An Android app and website for homes with a Knox hybrid inverter.
 
+[![Knox Solar in 38 seconds: click to watch with sound](docs/video/knox-solar-intro.gif)](docs/video/knox-solar-intro.mp4)
+
+**[Watch the intro with sound](docs/video/knox-solar-intro.mp4)** (38 seconds), or the [vertical version](docs/video/knox-solar-intro-vertical.mp4) for phones and social media.
+
 <p>
   <img src="docs/now.png" width="240" alt="Now: the battery lasts until 10 pm tonight">
   <img src="docs/flow.png" width="240" alt="Where the power comes from and goes: sun and battery running the house">

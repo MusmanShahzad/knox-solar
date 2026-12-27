@@ -57,7 +57,7 @@ const skField = () => `<div class="skfield" aria-hidden="true">${sk('46%')}${sk(
 function arrive() { document.body.classList.add('fresh'); setTimeout(() => document.body.classList.remove('fresh'), 520); }
 const readoutSkeleton = () => `<div class="rd-top">${sk('34px', 34)}<b>${sk('7em', 18)}</b></div><dl class="rd-nums">${[0, 1, 2].map(() => `<div>${sk('60%', 12)}${sk('80%', 20)}</div>`).join('')}</dl>`;
 const skRows = (n) => Array.from({ length: n }, () => `<li aria-hidden="true">${sk('64px')}<div>${sk('70%', 18)}${sk('94%')}</div></li>`).join('');
-const FILLED = ['week-title', 'week-body', 'usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'faults', 'device', 'readings', 'devices', 'set-power', 'set-battery', 'set-other', 'look-power', 'look-battery', 'look-other'];
+const FILLED = ['today-chart', 'today-readout', 'week-title', 'week-body', 'usage-day', 'review', 'day-outages', 'use', 'use-title', 'use-words', 'use-details', 'todo', 'sun', 'week', 'day-title', 'day-facts', 'day-flow', 'day-wapda', 'day-loads', 'alerts', 'power', 'faults', 'device', 'readings', 'devices', 'set-power', 'set-battery', 'set-other', 'look-power', 'look-battery', 'look-other'];
 function skeletonDay() {
   $('day-title').innerHTML = sk('56%', 26); $('day-facts').innerHTML = sk('100%') + sk('78%');
   $('day-flow').hidden = false; $('day-flow').innerHTML = flowSkeleton();
@@ -65,6 +65,7 @@ function skeletonDay() {
   $('day-wapda').innerHTML = skRows(2); $('day-loads').innerHTML = skRows(2); $('day-outages').innerHTML = skRows(1);
 }
 function skeletons() {
+  $('today-block').hidden = false; $('today-chart').innerHTML = timelineSkeleton(); $('today-readout').innerHTML = readoutSkeleton();
   $('use-block').hidden = $('sun-block').hidden = $('forecast-block').hidden = false;
   $('use-title').innerHTML = sk('62%', 26); $('use').innerHTML = flowSkeleton(); $('use-words').innerHTML = sk('72%'); $('use-details').innerHTML = '';
   $('forecast').innerHTML = timelineSkeleton(); $('forecast-readout').innerHTML = readoutSkeleton();
@@ -145,6 +146,13 @@ function header() {
 }
 
 // Now
+// One day hour by hour: the chart, and the card for the hour that is chosen on it.
+function drawDay(d, chart, card) {
+  const bare = !!plan.system && !plan.system.battery;
+  const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
+  const pts = d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples, alt: h.alt, sky: h.sky, tempC: h.tempC, date: d.date, wapdaMin: h.wapdaMin, ...(bare ? { loadW: 0, battPct: null, bare: true } : {}) }));
+  timeline(chart, pts, { bare, floorPct: plan.settings.batteryFloorPct, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout(card, pts[i], clock(pts[i].hour)) });
+}
 function renderNow() {
   const hrs = plan.forecast.hours.slice(0, 24), l = plan.latest; // the chart shows a full day ahead; the advice looks further
   const say = (i) => {
@@ -188,6 +196,11 @@ function renderNow() {
       ['Reading taken', `${hm(l.ts.slice(11, 16))}${l.ts.slice(0, 10) === plan.generatedAt.slice(0, 10) ? '' : `, ${dayName(l.ts)}`}`],
     ].map(([k, v]) => row(k, nb(v))).join('');
   }
+
+  // Today so far, under the live numbers.
+  const day = plan.days?.at(-1), today = day?.date === plan.generatedAt.slice(0, 10) && day.samples ? day : null;
+  $('today-block').hidden = !today;
+  if (today && tab === 'now' && subs.now === 'live') drawDay(today, $('today-chart'), $('today-readout'));
 
   $('todo').innerHTML = plan.actions.length ? plan.actions.map((a) => {
     const [day, ...rest] = a.when.split(', ');
@@ -336,11 +349,7 @@ function renderDays() {
   $('day-chart').hidden = $('day-readout').hidden = $('day-head').hidden = !has;
   $('usage-day').textContent = `${$('day-title').textContent}: when WAPDA ran and what used the most.`;
   $('day-prev').disabled = false; $('day-next').disabled = d.date >= plan.generatedAt.slice(0, 10);
-  if (has && tab === 'days' && subs.days === 'day') {
-    const say = (i) => { const h = d.hours[i]; return h.samples ? `${clock(h.hour)}: battery ${h.battPct == null ? 'unknown' : `${Math.round(h.battPct)}%`}, sun ${watts(h.pvW)}, house ${watts(h.loadW)}${h.wapdaMin >= 1 ? `, WAPDA for ${Math.round(h.wapdaMin)} min` : ''}` : `${clock(h.hour)}: no readings`; };
-    const pts = d.hours.map((h) => ({ hour: h.hour, pvW: h.pvW, loadW: h.loadW, battPct: h.battPct, wapda: h.wapdaMin / 60, none: !h.samples, alt: h.alt, sky: h.sky, tempC: h.tempC, date: d.date, wapdaMin: h.wapdaMin, ...(bare ? { loadW: 0, battPct: null, bare: true } : {}) }));
-    timeline($('day-chart'), pts, { bare, floorPct: plan.settings.batteryFloorPct, describe: (i) => `${say(i)}${skyWords(pts[i]) ? `, ${skyWords(pts[i])}` : ''}`, onHour: (i) => readout($('day-readout'), pts[i], clock(pts[i].hour)) });
-  }
+  if (has && tab === 'days' && subs.days === 'day') drawDay(d, $('day-chart'), $('day-readout'));
   $('day-wapda').innerHTML = d.wapda.length ? d.wapda.map((w) => `<li><time><b>${hm(w.start)}</b>to ${hm(w.end)}</time><div><h3>${w.kwh.toFixed(1)} kWh${cost(w.kwh)}</h3><p>${esc(w.why)}.</p></div></li>`).join('') : `<li class="none" style="display:block">${!has ? 'No readings.' : bare ? 'This inverter does not measure WAPDA or the house.' : 'It did not run at all.'}</li>`;
   const lasted = (m) => (m >= 90 ? `${Math.round(m / 6) / 10} hours` : `${Math.round(m)} min`);
   $('outage-block').hidden = d.outages == null;
