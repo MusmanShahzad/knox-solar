@@ -17,7 +17,7 @@ test('WAPDA feeding the house for 10+ minutes alerts with the reason', () => {
   const day = [...series('2026-12-25', 0, 12, () => [0, 300, 90, true]), ...series('2026-12-25', 12, 13, () => [2500, 600, 100, false])];
   const c = evaluateAlerts(planAt('2026-12-25 13:00:00', day), n('2026-12-25 13:00:00')).find((x) => x.key.startsWith('wapda-now'));
   assert.ok(c);
-  assert.match(c!.text, /SBU/);
+  assert.match(c!.text, /Battery first on the Inverter page/);
   assert.equal(c!.key, 'wapda-now:2026-12-25 12:00', 'one key for the stretch, so it is said once');
 });
 

@@ -54,7 +54,8 @@
       <section id="todo-block"><h2>What to do</h2><ol class="timetable" id="todo"></ol></section>
     </div>
     <div class="sub" data-group="now" data-sub="ahead" hidden>
-      <p class="about">What to expect from now on: the sun, the battery and WAPDA, hour by hour.<span id="where"></span></p>
+      <p class="about"><span id="ahead-about">What to expect from now on: the sun, the battery and WAPDA, hour by hour.</span><span id="where"></span></p>
+      <p class="none" id="ahead-none" hidden></p>
       <section id="forecast-block" hidden><h2>The next 24 hours</h2><div class="chart" id="forecast"></div><div class="readout" id="forecast-readout"></div></section>
       <section id="sun-block"><h2>Sun in the coming days</h2><div id="sun"></div></section>
     </div>
@@ -145,7 +146,7 @@
   </section>
 </main>
 
-<dialog id="settings" class="sheet">
+<dialog id="settings" class="sheet" aria-label="Settings">
   <form id="settings-form" novalidate>
     <div class="sheethead"><h2>Settings</h2><button type="button" class="text" id="settings-cancel">Close</button></div>
     <div class="seg" data-group="settings" role="tablist"><button type="button" role="tab" data-sub="system">Your system</button><button type="button" role="tab" data-sub="tuning">Fine-tuning</button><button type="button" role="tab" data-sub="account">Account</button></div>
@@ -206,7 +207,7 @@
   <div class="buttons"><button class="solid" id="confirm-yes"></button><button class="text" id="confirm-no">Keep it as it is</button></div>
 </dialog>
 
-<dialog id="login" class="sheet cobalt">
+<dialog id="login" class="sheet cobalt" aria-label="Sign in to Knox Solar">
   <form id="login-form" novalidate>
     <h2>Sign in with your Knox account</h2>
     <p>Use the same username and password as in the Knox inverter app.</p>

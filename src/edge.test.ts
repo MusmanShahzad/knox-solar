@@ -306,7 +306,8 @@ test('3. an inverter without a battery: only the panels are known', () => {
   clean(p); assert.doesNotMatch(words(p), BAD_TEXT);
   assert.deepEqual(p.needsSetup, [], 'no battery size is asked of a system without a battery');
   assert.equal(p.hero.title, 'The panels are giving 3.4 kW');
-  assert.deepEqual([p.bigLoads.today, p.today.gridMinutes, p.forecast.hours.length], [[], 0, 0]);
+  assert.deepEqual([p.bigLoads.today, p.today.gridMinutes, p.forecast.hours.length], [[], 0, 36]);
+  assert.ok(p.forecast.hours.every((h) => h.gridW === 0 && h.socPct === 0 && h.loadW === h.pvW) && p.forecast.hours.some((h) => h.pvW > 500), 'the hours ahead are what the panels should make, with no battery and no WAPDA in them');
   assert.doesNotMatch(words(p), /battery (is|lasts|reaches|has)/i, 'nothing is said about a battery that is not there');
 });
 

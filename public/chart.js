@@ -80,7 +80,7 @@ export function timeline(el, hours, opts = {}) {
   const id = `c${++uid}`, bw = W / n, x = (i) => +(i * bw).toFixed(1), f1 = (v) => +v.toFixed(1);
   const hasSky = hours.every((h) => typeof h.alt === 'number'), hasBatt = hours.some((h) => !h.none && h.battPct != null);
   const p0 = 50, p1 = p0 + 140, r0 = p1 + 8, rh = 26, b0 = r0 + rh + 26, b1 = b0 + 32, foot = hasBatt ? b1 : r0 + rh, H = foot + 28;
-  const src = hours.map((h) => (h.none ? null : h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : 'batt'));
+  const src = hours.map((h) => (h.none ? null : h.wapda > 0.5 ? 'wapda' : h.pvW >= h.loadW && h.pvW > 15 ? 'sun' : opts.bare ? null : 'batt'));
   const runs = [];
   src.forEach((k, i) => { const last = runs[runs.length - 1]; if (last && last.k === k) last.b = i; else runs.push({ k, a: i, b: i }); });
   const clip = (k) => `<clipPath id="${id}${k[0]}">${runs.filter((r) => r.k === k).map((r) => `<rect x="${x(r.a)}" y="0" width="${f1((r.b - r.a + 1) * bw)}" height="${p1}"/>`).join('')}</clipPath>`;
@@ -108,7 +108,7 @@ export function timeline(el, hours, opts = {}) {
     const area = (pts) => `M${pts[0]}${curve(pts)}V${p1}H${pts[0][0]}Z`;
     under += `<path class="f-batt" fill="url(#${id}t)" clip-path="url(#${id}b)" d="${area(use)}"/>`;
     hill += `<path class="f-sun" fill="url(#${id}y)" d="${area(sun)}"/>`;
-    lines += `<path class="f-wapda" clip-path="url(#${id}w)" d="${area(use)}"/><path class="sunline" d="M${sun[0]}${curve(sun)}"/><path class="use" d="M${use[0]}${curve(use)}"/>`;
+    lines += `<path class="f-wapda" clip-path="url(#${id}w)" d="${area(use)}"/><path class="sunline" d="M${sun[0]}${curve(sun)}"/>${opts.bare ? '' : `<path class="use" d="M${use[0]}${curve(use)}"/>`}`;
   }
   // While the sun is up, the hours with cloud, rain or worse are shaded above the curves.
   let sky = '';
@@ -188,7 +188,7 @@ export function timeline(el, hours, opts = {}) {
   const stand = (i) => {
     const h = hours[i];
     dots[0].setAttribute('visibility', h.none || h.pvW <= 15 ? 'hidden' : 'visible'); dots[0].setAttribute('cy', ya(h.pvW ?? 0));
-    dots[1].setAttribute('visibility', h.none ? 'hidden' : 'visible'); dots[1].setAttribute('cy', ya(h.loadW ?? 0));
+    dots[1].setAttribute('visibility', h.none || opts.bare ? 'hidden' : 'visible'); dots[1].setAttribute('cy', ya(h.loadW ?? 0));
     // The head of the line: that hour's weather and how warm it is. One hour, one temperature.
     const temp = h.tempC == null ? '' : `${h.tempC}°`, night = hasSky && h.alt <= 0;
     if (!hasSky || (!temp && !h.sky)) pill.setAttribute('visibility', 'hidden');

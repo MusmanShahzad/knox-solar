@@ -154,7 +154,7 @@ export function buildActions(i: ActionInput): Action[] {
   }
 
   if (fresh && !l.onBattery && waitingForVolts(l)) {
-    out.push({ when: 'Now', tone: 'info', title: `The battery waits for ${l.returnV!.toFixed(1)} V`, body: `After a spell on WAPDA this inverter returns to the battery only at that voltage, and it is at ${l.battV!.toFixed(1)} V. On a cloudy day it may not get there. You can lower it one step under Advanced settings in the Inverter tab; ask your installer what is safe for your battery.` });
+    out.push({ when: 'Now', tone: 'info', title: `The battery waits for ${l.returnV!.toFixed(1)} V`, body: `After a spell on WAPDA this inverter returns to the battery only at that voltage, and it is at ${l.battV!.toFixed(1)} V. On a cloudy day it may not get there. You can lower it one step on the Inverter page, under Battery; ask your installer what is safe for your battery.` });
   }
 
   const timed: Array<Action & { at: Naive }> = [];

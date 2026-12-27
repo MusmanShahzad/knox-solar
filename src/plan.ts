@@ -4,10 +4,10 @@ import { LoginRefused } from './transport.js';
 import { HourSky, Place, hourSky, placeFor } from './sky.js';
 import {
   Assessment, DayOutlook, DayReport, EnergySettings, HourForecast, Insight, Sample, SimHour, SolarWindow,
-  DayWeather, Learned, PanelHealth, ReturnRule, analyzeDay, applyLearned, assess, dayYield, learnYield, panelHealth, skyOf, weatherOf, calibrate, dailyOutlook, durationsH, freeSolarWindows, gridOf, hourlyLoadProfile, missingForPlanning,
+  DayWeather, Learned, PanelHealth, ReturnRule, expectedPvW, analyzeDay, applyLearned, assess, dayYield, learnYield, panelHealth, skyOf, weatherOf, calibrate, dailyOutlook, durationsH, freeSolarWindows, gridOf, hourlyLoadProfile, missingForPlanning,
   recommendations, simulate, trimToAvoidGrid,
 } from './planner.js';
-import { Naive, dateStr, fmtFull, hourOf, nowNaive, startOfDay } from './naive.js';
+import { Naive, dateStr, fmtFull, fmtSlot, hourOf, nowNaive, startOfDay } from './naive.js';
 import { Flow, flowOf, sumFlow } from './flow.js';
 import { Suggested, suggest } from './guess.js';
 import { ReviewItem, buildReview } from './review.js';
@@ -228,9 +228,11 @@ export function composePlan(i: PlanInputs): Plan {
     // The battery's hours ahead start from its level at the last reading (the headline says so when that reading is old).
     // With no reading, or an inverter that gives no level, there is nothing to start from, and no level is invented.
     const level = latest && latest.battPct !== null ? latest.battPct : null;
-    sim = level === null && !latest?.pvOnly ? [] : simulate(i.now, level ?? 50, fc, profile, calib, s, SIM_HOURS, i.rule ?? null);
-    trimW = sim.length ? trimToAvoidGrid(i.now, level ?? 50, fc, profile, calib, s, sim, i.rule ?? null) : null;
-    windows = freeSolarWindows(sim);
+    // No battery: the hours ahead are simply what the panels should make.
+    const panelsOnly = (): SimHour[] => { const by = new Map(fc.map((f) => [f.time, f])), slot0 = i.now - (i.now % 3600); return Array.from({ length: SIM_HOURS }, (_, k) => { const t = slot0 + k * 3600, f = by.get(t), pv = f ? Math.round(expectedPvW(f, s) * calib) : 0; return { time: fmtSlot(t), hour: hourOf(t), pvW: pv, loadW: pv, socPct: 0, gridW: 0, spareW: 0, cloudPct: f ? Math.round(f.cloudPct) : 0 }; }); };
+    sim = latest?.pvOnly ? panelsOnly() : level === null ? [] : simulate(i.now, level, fc, profile, calib, s, SIM_HOURS, i.rule ?? null);
+    trimW = sim.length && level !== null && !latest?.pvOnly ? trimToAvoidGrid(i.now, level, fc, profile, calib, s, sim, i.rule ?? null) : null;
+    windows = latest?.pvOnly ? [] : freeSolarWindows(sim);
     outlook = dailyOutlook(fc.filter((f) => f.time >= startOfDay(i.now)), profile, calib, s);
     // "A day like last Friday": the recent day whose sunshine was closest, if one is close.
     const past = days.map((d, k) => ({ date: dateStr(i.now - k * 86400), w: weatherOf(i.forecast!, dateStr(i.now - k * 86400)), kwh: analyzeDay(d, s, '').solarKwh, n: d.length })).filter((x, k) => k > 0 && x.w && x.n >= 150);
@@ -240,7 +242,7 @@ export function composePlan(i: PlanInputs): Plan {
       const near = sun ? past.map((x) => ({ x, gap: Math.abs(x.w!.sunKwhM2 - sun) / sun })).sort((a, b) => a.gap - b.gap)[0] : undefined;
       if (near && near.gap <= 0.12) o.like = { date: near.x.date, solarKwh: near.x.kwh };
     }
-    recs.push(...recommendations(sim, windows, outlook, s, calib, i.now));
+    if (!latest?.pvOnly) recs.push(...recommendations(sim, windows, outlook, s, calib, i.now)); // advice about spare sun and the battery is for houses that have one
   }
 
   const offsetH = i.offsetH ?? 5, at = { place: i.location, offsetH };
@@ -358,7 +360,7 @@ export function voltageRule(s: EnergySettings, days: Sample[][], latest: Sample 
 /** The system in one sentence. */
 export function describe(shape: SystemShape, s: EnergySettings): string {
   const size = s.inverterKw > 0 ? `${s.inverterKw} kW ` : '';
-  const parts = [`A ${size}inverter ${shape.battery ? 'with a battery' : 'without a battery'}`];
+  const parts = [`${size ? (/^8|^11|^18/.test(String(s.inverterKw)) ? 'An' : 'A') : 'An'} ${size}inverter ${shape.battery ? 'with a battery' : 'without a battery'}`];
   if (shape.strings > 1) parts.push(`${shape.strings} strings of panels`);
   if (shape.phases === 3) parts.push('three-phase');
   const tail = !shape.battery ? ' What the house does not use goes to WAPDA; the app sees what the panels make, not what the house uses.' : shape.canExport ? ' It can send spare power back to WAPDA.' : '';
@@ -487,7 +489,9 @@ export class PlanService {
     const guessed = withGuesses(stored, suggest(plant, liveR.status === 'fulfilled' ? liveR.value.readings : {}, history));
     const { settings, rule } = voltageRule(guessed.settings, history, liveNow), assumed = guessed.assumed;
     let location: Plan['location'] = null, forecast: HourForecast[] | null = null, weatherError: string | null = null;
-    if (missingForPlanning(settings).length === 0) {
+    // A system with no battery needs no battery size to have a forecast.
+    const bare = liveR.status === 'fulfilled' && !!liveR.value.sample?.pvOnly;
+    if (missingForPlanning(settings).filter((k) => !(bare && k === 'batteryKwh')).length === 0) {
       try {
         location = await this.location(settings, plant);
         forecast = await this.forecast(location.lat, location.lon);

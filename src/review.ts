@@ -47,7 +47,7 @@ export function buildReview(days: Array<{ report: DayReport; loads: LoadEvent[] 
   // WAPDA running while the battery had charge: the cheapest thing to fix.
   const idle = seen.flatMap((d) => d.report.gridSpans).filter((g) => g.reason === 'grid_priority' || g.reason === 'battery_full_on_grid');
   const idleMin = idle.reduce((a, g) => a + g.minutes, 0), idleKwh = idle.reduce((a, g) => a + g.kwh, 0);
-  if (idleMin >= 120) out.push({ good: false, title: `WAPDA ran ${hours(idleMin)} while the battery had charge`, body: `That cost ${idleKwh.toFixed(1)} kWh${rs(idleKwh)}. The inverter waits for the battery to recharge before it uses it again; "Go back to the battery at" under Advanced settings decides when.` });
+  if (idleMin >= 120) out.push({ good: false, title: `WAPDA ran ${hours(idleMin)} while the battery had charge`, body: `That cost ${idleKwh.toFixed(1)} kWh${rs(idleKwh)}. The inverter waits for the battery to recharge before it uses it again; "Go back to the battery at" on the Inverter page, under Battery, decides when.` });
   else if (grid > 0.3) out.push({ good: true, title: 'The battery is used before WAPDA', body: 'WAPDA came on almost only when the battery was down to its reserve.' });
 
   // Heavy appliances: in the sun they are free.

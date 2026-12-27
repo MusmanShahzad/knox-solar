@@ -13,7 +13,7 @@ export interface Candidate { key: string; level: AlertLevel; title: string; text
 export interface AlertEvent { id: number; level: AlertLevel; title: string; text: string; at: string; key: string }
 
 const REASON_TEXT: Record<GridSpan['reason'], string> = {
-  battery_full_on_grid: 'the battery is full and the sun is up, so this is a priority setting problem: set Output Source Priority to Solar/Battery first (SBU)',
+  battery_full_on_grid: 'the battery is full and the sun is up, so this is a priority setting problem: choose Battery first on the Inverter page',
   battery_low: 'the battery ran low, so cut non-essential load until the sun is back',
   solar_shortfall: 'solar is not covering the load right now',
   grid_priority: 'the battery still has charge, so check Output Source Priority and the battery-return voltage setting',

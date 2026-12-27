@@ -350,7 +350,7 @@ function dayInsights(r: DayReport, s: EnergySettings): Insight[] {
   for (const g of r.gridSpans.filter((x) => x.minutes >= 10)) {
     switch (g.reason) {
       case 'battery_full_on_grid':
-        v.push({ level: 'bad', text: `${g.start}–${g.end}: battery was full (${b0(g)}%) with solar available, yet the load ran on WAPDA. Set Output Source Priority to Solar/Battery first (SBU) so this stops.` });
+        v.push({ level: 'bad', text: `${g.start}–${g.end}: battery was full (${b0(g)}%) with solar available, yet the load ran on WAPDA. Choose Battery first on the Inverter page so this stops.` });
         break;
       case 'battery_low':
         v.push({ level: 'warn', text: `${g.start}–${g.end}: battery was low (${b0(g)}%) so WAPDA took over at ~${g.avgLoadW} W for ${fmtMinutes(g.minutes)}.` });

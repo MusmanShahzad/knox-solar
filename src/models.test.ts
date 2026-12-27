@@ -70,8 +70,8 @@ test('each kind of system is described and planned for as what it is', () => {
   assert.deepEqual(one(6544).shape, { battery: true, strings: 2, phases: 1, canExport: true });
   assert.deepEqual(one(2548).shape, { battery: true, strings: 2, phases: 3, canExport: false });
   assert.deepEqual(one(752).shape, { battery: false, strings: 3, phases: 1, canExport: true });
-  assert.equal(describe(one(6544).shape!, settings({ inverterKw: 11 })), 'A 11 kW inverter with a battery, 2 strings of panels. It can send spare power back to WAPDA.');
-  assert.match(describe(one(752).shape!, settings({ inverterKw: 0 })), /^A inverter without a battery, 3 strings of panels\. What the house does not use goes to WAPDA/);
+  assert.equal(describe(one(6544).shape!, settings({ inverterKw: 11 })), 'An 11 kW inverter with a battery, 2 strings of panels. It can send spare power back to WAPDA.');
+  assert.match(describe(one(752).shape!, settings({ inverterKw: 0 })), /^An inverter without a battery, 3 strings of panels\. What the house does not use goes to WAPDA/);
   // A panels-only inverter: no battery size is asked for, and the headline is about the panels.
   const l = one(752), plan = composePlan({ settings: settings({ panelKw: 5, batteryKwh: 0 }), now: NOW, today: [l.sample!], yesterday: [], dayBefore: [], live: l.sample, forecast: null, location: null, weatherError: null, shape: l.shape });
   assert.deepEqual([plan.needsSetup, plan.hero.title, plan.latest?.pvOnly, plan.system?.battery], [[], 'The panels are giving 486 W', true, false]);

@@ -17,7 +17,7 @@ export const BATT = '<rect x="-7" y="-25" width="14" height="6" rx="2"/><rect x=
 export const icon = (k) => `<svg class="ico ico-${k}" viewBox="-28 -28 56 56" width="30" height="30" aria-hidden="true">${k === 'sun' ? SUN : k === 'wapda' ? TOWER : BATT}</svg>`;
 
 /** `noBattery`: a system without one is drawn without one. */
-export function flowPicture(el, f, { battPct, format, live, label, idle = live ? 'not used' : 'none', noBattery = false, houseLabel = 'House' }) {
+export function flowPicture(el, f, { battPct, format, live, label, idle = live ? 'not used' : 'none', noBattery = false, houseLabel = 'House', measured = {} }) {
   const min = live ? 15 : 0.05, max = Math.max(...PIPES.map(([k]) => f[k] ?? 0), min);
   const on = (k) => (f[k] ?? 0) >= min;
   const sold = f.sunToWapda ?? 0;
@@ -30,14 +30,14 @@ export function flowPicture(el, f, { battPct, format, live, label, idle = live ?
   }).join('');
   const pct = battPct == null ? null : Math.max(0, Math.min(100, battPct)), h = pct == null ? 0 : (84 * pct) / 100;
   const batt = live
-    ? into >= min ? `Filling, ${format(into)}` : out >= min ? `Giving ${format(out)}` : 'Resting'
+    ? into >= min ? `Filling, ${format(measured.into >= min ? measured.into : into)}` : out >= min ? `Giving ${format(measured.out >= min ? measured.out : out)}` : 'Resting' // the inverter's own figure where it gives one, so picture and table agree
     : `In ${format(into)}, out ${format(out)}`;
   el.innerHTML = `<svg viewBox="0 0 360 290" role="img" aria-label="${label}">
     ${pipes}
     <g class="n-sun${sun >= min ? '' : ' off'}" transform="translate(50 46)">${SUN}</g>
     <text x="90" y="30"><tspan class="who">Sun</tspan> <tspan class="num">${format(sun)}</tspan></text>
     <g class="n-wapda${wapda >= min || sold >= min ? '' : ' off'}" transform="translate(50 244)">${TOWER}</g>
-    <text x="90" y="270"><tspan class="who">WAPDA</tspan> <tspan class="num">${wapda >= min ? format(wapda) : sold >= min ? `gets ${format(sold)}` : idle}</tspan></text>
+    <text x="90" y="270"><tspan class="who">WAPDA</tspan> <tspan class="num">${wapda >= min ? format(wapda) : sold >= min ? `gets ${format(measured.sold >= min ? measured.sold : sold)}` : idle}</tspan></text>
     ${noBattery ? '' : `<g class="n-batt"><rect x="166" y="92" width="28" height="9" rx="3"/><rect class="shell" x="148" y="100" width="64" height="88" rx="9"/>
       ${pct == null ? '<rect class="juice faint" x="150" y="102" width="60" height="84" rx="7"/>' : `<svg x="150" y="102" width="60" height="84"><rect class="juice" y="${84 - h}" width="60" height="${h}"/></svg><text class="pct${pct < 45 ? ' low' : ''}" x="180" y="152" text-anchor="middle">${Math.round(pct)}%</text>`}</g>
     <text x="180" y="210" text-anchor="middle" class="who">${pct == null ? 'Battery' : ''}</text>

@@ -34,7 +34,7 @@ test('grid span detected with correct reason, energy and self-sufficiency', () =
 test('full battery on WAPDA with sun is flagged as a priority problem', () => {
   const r = analyzeDay(series('2026-12-25', 10, 13, () => [2000, 600, 100, false]), settings(), '2026-12-25');
   assert.equal(r.gridSpans[0].reason, 'battery_full_on_grid');
-  assert.ok(r.insights.some((i) => i.level === 'bad' && i.text.includes('SBU')));
+  assert.ok(r.insights.some((i) => i.level === 'bad' && i.text.includes('Battery first')));
 });
 
 test('night on WAPDA with a charged battery is a priority problem too', () => {
