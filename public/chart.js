@@ -62,7 +62,6 @@ const drawn = new Map();
 let uid = 0;
 const NAMES = { sun: 'Sun', batt: 'Battery', wapda: 'WAPDA' };
 const ICONS = { sun: SUN, batt: BATT, wapda: TOWER };
-const kw = (w) => (w >= 1000 ? `${(w / 1000).toFixed(1)} kW` : `${Math.round(w / 10) * 10} W`);
 
 /**
  * One picture of a stretch of hours. The area under the curve is coloured by what runs the house: sun, battery or WAPDA.
@@ -176,7 +175,7 @@ export function timeline(el, hours, opts = {}) {
   if (!opts.now && hours[0].hour === 0) tick(0, '12 am', false);
 
   // The chosen hour: a line through every row, with a handle on the bar to drag.
-  s += `<g class="pickline"><line class="cursor" y1="34" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/><circle class="pd pd-sun" r="5"/><circle class="pd pd-use" r="5"/></g><g class="tpill" visibility="hidden"></g></svg>`;
+  s += `<g class="pickline"><line class="cursor" y1="34" y2="${foot}"/><rect class="thumb" x="-5" y="${r0 - 5}" width="10" height="${rh + 10}" rx="5"/><path class="grip" d="M0,${r0 + 7}v${rh - 14}"/><circle class="pd pd-sun" r="5"/><circle class="pd pd-use" r="5"/><text class="pv pv-sun"></text><text class="pv pv-use"></text></g><g class="tpill" visibility="hidden"></g></svg>`;
   const old = el.querySelector('input'), keep = old?.value, focused = !!old && document.activeElement === old;
   el.innerHTML = `${s}<input type="range" min="0" max="${n - 1}" step="1" value="0" aria-label="Choose an hour">`;
   el.style.setProperty('--bw', `${bw}px`);
@@ -184,11 +183,16 @@ export function timeline(el, hours, opts = {}) {
   const input = el.querySelector('input'), line = el.querySelector('.pickline');
   if (focused) input.focus({ preventScroll: true }); // a redraw must not throw a keyboard or screen-reader user out of the chart
   // The sun or the moon, wearing that hour's weather, heads the line; a dot on each curve shows what is read off it.
-  const dots = [el.querySelector('.pd-sun'), el.querySelector('.pd-use')], pill = el.querySelector('.tpill');
+  const dots = [el.querySelector('.pd-sun'), el.querySelector('.pd-use')], says = [el.querySelector('.pv-sun'), el.querySelector('.pv-use')], pill = el.querySelector('.tpill');
   const stand = (i) => {
     const h = hours[i];
     dots[0].setAttribute('visibility', h.none || h.pvW <= 15 ? 'hidden' : 'visible'); dots[0].setAttribute('cy', ya(h.pvW ?? 0));
     dots[1].setAttribute('visibility', h.none || opts.bare ? 'hidden' : 'visible'); dots[1].setAttribute('cy', ya(h.loadW ?? 0));
+    // Beside each dot, what it stands for at this hour. On the side with room; apart from each other when the dots are close.
+    const sy = ya(h.pvW ?? 0), uy = ya(h.loadW ?? 0), left = x(i + 0.5) > W - 76, both = !h.none && h.pvW > 15 && !opts.bare, close = both && Math.abs(sy - uy) < 16;
+    const put = (t, shown, y, text) => { t.setAttribute('visibility', shown ? 'visible' : 'hidden'); t.setAttribute('x', left ? -10 : 10); t.setAttribute('text-anchor', left ? 'end' : 'start'); t.setAttribute('y', f1(Math.max(46, Math.min(p1 - 3, y)))); t.textContent = text; };
+    put(says[0], !h.none && h.pvW > 15, close ? (sy <= uy ? sy - 8 : sy + 16) : sy + 4.5, watts(h.pvW ?? 0)); // the same figures as the cards underneath
+    put(says[1], !h.none && !opts.bare, close ? (sy <= uy ? uy + 16 : uy - 8) : uy + 4.5, watts(h.loadW ?? 0));
     // The head of the line: that hour's weather and how warm it is. One hour, one temperature.
     const temp = h.tempC == null ? '' : `${h.tempC}°`, night = hasSky && h.alt <= 0;
     if (!hasSky || (!temp && !h.sky)) pill.setAttribute('visibility', 'hidden');

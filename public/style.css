@@ -565,3 +565,7 @@ body.touring{overflow:hidden}
 #msgs p,#where,.plantbtn span,.table dd,#lede,#title{overflow-wrap:anywhere}
 #ahead-none{margin:10px 2px 16px}
 #confirm-yes:disabled{opacity:.55}
+
+/* The watts beside the two dots of the chosen hour */
+.chart .pv{font-size:13px;font-weight:750;paint-order:stroke;stroke:var(--page);stroke-width:4.5px;stroke-linejoin:round}
+.chart .pv-sun{fill:var(--amber)}.chart .pv-use{fill:var(--ink)}
