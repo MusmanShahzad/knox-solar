@@ -119,6 +119,8 @@ Data types to declare:
 | Other user-generated content (questions on the Ask page) | Yes, processed and not kept | No | Optional | App functionality |
 | Device or other IDs (notification token) | Yes | No | Optional | App functionality (alerts) |
 
+The app asks for Bluetooth and nearby Wi-Fi permission to set up the inverter's Wi-Fi plug. The Wi-Fi name and password go straight to the plug and are never collected, so there is nothing to declare for them. `BLUETOOTH_SCAN` is marked `neverForLocation`. The QR code is read by Google's code scanner, which needs no camera permission; Google's page on ML Kit data disclosure says what that library itself reports.
+
 Precise location, contacts, photos, files, payment details and advertising IDs are not collected. No data is used for advertising or analytics.
 
 **Account deletion:** the app lets people create an account, so Google asks where an account can be deleted. Give the in-app path above and the privacy page address.

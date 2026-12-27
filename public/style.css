@@ -264,8 +264,7 @@ body[data-loading] #lede{padding:0;margin:12px 0 18px}
 .devices em{font-style:normal;font-weight:650;color:var(--ink)}
 .devices .here{border-color:var(--action);box-shadow:inset 0 0 0 1px var(--action)}
 #devices h3{font-size:1.05rem;font-weight:650;margin:6px 0}
-#plug-form{display:grid;gap:16px;padding:4px 0 10px}
-#plug-msg.good{color:var(--ink)}
+#setup-msg.good{color:var(--ink)}
 
 #forecast-block h2{margin-bottom:.9rem}
 .readout{color:var(--ink-2)}
@@ -569,3 +568,23 @@ body.touring{overflow:hidden}
 /* The watts beside the two dots of the chosen hour */
 .chart .pv{font-size:13px;font-weight:750;paint-order:stroke;stroke:var(--page);stroke-width:4.5px;stroke-linejoin:round}
 .chart .pv-sun{fill:var(--amber)}.chart .pv-use{fill:var(--ink)}
+
+/* Guided plug setup */
+#setup-body{display:grid;gap:18px;max-width:480px;margin-inline:auto}
+#setup-body h2:focus{outline:0}
+#setup-body form{width:100%;margin:0}
+#devices-block .buttons{margin-top:14px}
+#setup-body p{margin:0;line-height:1.45}
+.setuphead{display:flex;justify-content:flex-end;max-width:480px;margin:0 auto 6px}
+.choices.steps button{grid-template-columns:1fr;padding:16px}
+.nets{border:0;padding:0;margin:0;display:grid}
+.nets legend{font-weight:600;padding:0 0 6px}
+.nets label{display:grid;grid-template-columns:24px 1fr auto;align-items:center;gap:12px;min-height:50px;border-bottom:1px solid var(--rule);font-weight:500}
+.nets span{overflow-wrap:anywhere}
+.nets input,.tick input{width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:var(--action)}
+.tick{display:flex;align-items:center;gap:12px;font-weight:500;min-height:44px}
+.working{display:flex;gap:10px;padding:14px 0}
+.working i{width:14px;height:14px;border-radius:50%;background:var(--marigold);animation:working 1.2s infinite ease-in-out}
+.working i:nth-child(2){animation-delay:.2s}.working i:nth-child(3){animation-delay:.4s}
+@keyframes working{0%,70%,100%{opacity:.25}35%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.working i{animation:none;opacity:.7}}

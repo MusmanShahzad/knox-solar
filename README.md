@@ -27,7 +27,8 @@ An Android app and website for homes with a Knox hybrid inverter.
 - **Shows what WAPDA costs you** and what used the most electricity.
 - **Sends alerts** when WAPDA takes over, the battery is running low, or the inverter is overloaded.
 - **Shows the inverter's faults, settings and every reading,** with volts and watts for sun, house, battery and WAPDA.
-- **Lists every Wi-Fi plug and inverter on your account.** You can add a plug and choose which inverter to follow.
+- **Lists every Wi-Fi plug and inverter on your account.** Choose which one to follow, rename a plug, or restart it when readings are stuck.
+- **Sets up the Wi-Fi plug, step by step** (Android app). It finds the plug by Bluetooth or by the QR code on its label, lists the Wi-Fi networks the plug can see, and connects it. Use the same steps after changing your router. Older plugs without Bluetooth are set up over their own hotspot. This part is new, and it hasn't been tried on every plug model yet.
 - **Explains faults:** how serious each one is, what it means, how often it happened, and a button that copies the details for an installer or an AI assistant.
 - **Shows new users around** with a short walk-through, and can use the phone's rough location for a better weather forecast.
 - **Keeps a load-shedding log** and tells you when WAPDA goes off, how long the battery will last, and when it is back.

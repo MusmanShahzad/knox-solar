@@ -283,6 +283,18 @@ test('devices: listed per account, another plug can be added and chosen, the dem
     assert.equal((await a.call('PUT /api/device', t, { key })).status, 200);
     assert.equal((await a.call('GET /api/inverter', t)).json.device.serial, 'MOCKSN0002');
     assert.equal((await a.call('PUT /api/settings', t, { panelKw: 5, batteryKwh: 5, device: 'x' })).json.device, key, 'saving settings keeps the chosen inverter');
+    assert.deepEqual((await a.call('GET /api/plug?plug=W0012345678901', t)).json, { online: true });
+    assert.equal((await a.call('PUT /api/plug', t, { plug: 'W0012345678901', name: 'Tube well' })).status, 200);
+    assert.equal((await list())[1].name, 'Tube well');
+    assert.equal((await a.call('PUT /api/plug', t, { plug: 'W0012345678901', name: '<b>' })).status, 400);
+    assert.equal((await a.call('POST /api/plug/restart', t, { plug: 'W0012345678901' })).status, 200);
+    for (const [at, body] of [['PUT /api/plug', { plug: 'W0012345678901', name: 'Mine' }], ['POST /api/plug/restart', { plug: 'W0012345678901' }], ['GET /api/plug?plug=W0012345678901', undefined]] as const) {
+      assert.equal((await a.call(at, sara, body)).status, 404, `${at}: someone else's plug`);
+      assert.equal((await a.call(at, 'demo', body)).status, 403);
+    }
+    assert.equal((await a.call('POST /api/plug/restart', t, { plug: ['W0012345678901'] })).status, 404);
+    for (let k = 0; k < 3; k++) await a.call('POST /api/plug/restart', t, { plug: 'W0012345678901' });
+    assert.equal((await a.call('POST /api/plug/restart', t, { plug: 'W0012345678901' })).status, 429);
     assert.equal((await a.call('POST /api/plug', 'demo', { plug: 'W0012345678901' })).status, 403);
     assert.equal((await a.call('PUT /api/device', 'demo', { key })).status, 403);
     assert.equal((await a.call('GET /api/devices', 'demo')).json.plants[0].plugs.length, 1);

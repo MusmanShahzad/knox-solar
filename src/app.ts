@@ -22,7 +22,7 @@ export interface AppDeps {
 /** Origins the installed phone app serves its own pages from. Tokens travel in a header, never in cookies. */
 const APP_ORIGINS = new Set(['http://localhost', 'https://localhost', 'capacitor://localhost']);
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', webmanifest: 'application/manifest+json', woff2: 'font/woff2' };
-const FILES = new Set(['index.html', 'privacy.html', 'app.js', 'chart.js', 'flow.js', 'style.css', 'icon.svg', 'manifest.webmanifest', 'anek-latin.woff2']);
+const FILES = new Set(['index.html', 'privacy.html', 'app.js', 'chart.js', 'flow.js', 'plug.js', 'setup.js', 'style.css', 'icon.svg', 'manifest.webmanifest', 'anek-latin.woff2']);
 export const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const MAX_BODY = 12_000;
 const ASKS_PER_DAY = 20;
@@ -126,6 +126,9 @@ export function createHandler(d: AppDeps) {
         case 'PUT /api/control': { const b = await readJson(req); return send(200, await d.accounts.setControl(u, b.id, b.value)); }
         case 'PUT /api/device': await d.accounts.pickDevice(u, (await readJson(req)).key); return send(200, { ok: true });
         case 'POST /api/plug': { const b = await readJson(req); await d.accounts.addPlug(u, b.plug, b.name); return send(200, { ok: true }); }
+        case 'GET /api/plug': return send(200, { online: await d.accounts.plugOnline(u, url.searchParams.get('plug')) });
+        case 'PUT /api/plug': { const b = await readJson(req); await d.accounts.renamePlug(u, b.plug, b.name); return send(200, { ok: true }); }
+        case 'POST /api/plug/restart': await d.accounts.restartPlug(u, (await readJson(req)).plug); return send(200, { ok: true });
         case 'PUT /api/settings': return send(200, await d.accounts.saveSettings(u, await readJson(req)));
         case 'POST /api/push/register': case 'POST /api/push/unregister': case 'POST /api/push/test': {
           if (!u.push.ready) return send(409, { error: 'Phone alerts are not set up on this server.' });

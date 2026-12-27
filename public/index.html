@@ -109,15 +109,7 @@
     <div class="sub" data-group="inverter" data-sub="devices" hidden>
       <p class="about">Every Wi-Fi plug and inverter on your Knox account, and which one this app is showing.</p>
       <section id="devices-block"><h2>Your devices</h2><div id="devices"></div>
-        <details id="add-plug"><summary>Add a Wi-Fi plug</summary>
-          <form id="plug-form" novalidate>
-            <p class="none">For a second inverter, or a plug you replaced. It joins your Knox account, so it shows in the Knox app too.</p>
-            <label>Number on the Wi-Fi plug<input name="plug" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="30"><small>Printed under the QR code on the plug</small></label>
-            <label>Name<input name="name" type="text" autocomplete="off" maxlength="40" placeholder="Roof inverter"><small>Optional</small></label>
-            <p class="formerror" id="plug-msg" role="status"></p>
-            <div class="buttons"><button type="submit" class="solid" id="plug-go">Add plug</button></div>
-          </form>
-        </details>
+        <div class="buttons"><button type="button" class="solid" id="add-plug">Add an inverter</button></div>
       </section>
     </div>
     <div class="sub" data-group="inverter" data-sub="health" hidden>
@@ -200,7 +192,12 @@
   <h2 id="devs-title">Your inverters</h2>
   <p class="none" id="devs-all"></p>
   <ul class="devices" id="devs-list"></ul>
-  <div class="buttons"><button type="button" class="text" id="devs-add">Add a Wi-Fi plug</button><button type="button" class="text" id="devs-close">Close</button></div>
+  <div class="buttons"><button type="button" class="text" id="devs-add">Add an inverter</button><button type="button" class="text" id="devs-close">Close</button></div>
+</dialog>
+
+<dialog id="setup" class="sheet" aria-label="Wi-Fi plug">
+  <div class="setuphead"><button type="button" class="text" id="setup-close">Close</button></div>
+  <div id="setup-body"></div>
 </dialog>
 
 <dialog id="confirm" class="confirm" aria-labelledby="confirm-title">
@@ -224,7 +221,8 @@
   <form id="join-form" novalidate hidden>
     <h2>Create a Knox account</h2>
     <p>For a new inverter that isn't in the Knox app yet. The account works in the Knox app too.</p>
-    <label>Number on the Wi-Fi plug<input name="plug" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="30"><small>Printed under the QR code on the small plug attached to the inverter, often starting with W</small></label>
+    <label>Number on the Wi-Fi plug<input name="plug" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="30"><small>Printed under the QR code on the small plug attached to the inverter, often starting with W or E</small></label>
+    <p id="join-wifi" hidden>Is the plug not on your Wi-Fi yet? <button type="button" class="text inline" id="join-setup">Connect it now</button></p>
     <label>Username<input name="user" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="60"></label>
     <label>Password<input name="password" type="password" autocomplete="new-password" maxlength="200"><small>At least 8 characters, and not one you use elsewhere</small></label>
     <label>Password again<input name="again" type="password" autocomplete="new-password" maxlength="200"></label>

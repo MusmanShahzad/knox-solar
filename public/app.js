@@ -1,5 +1,6 @@
 // Knox Solar. The same page runs in a browser and inside the Android app. All outside text goes through esc().
 import { clock, moonPhase, skyColor, skyGlyph, skyWords, timeline, timelineSkeleton, watts } from './chart.js';
+import { createSetup } from './setup.js';
 import { flowPicture, flowSkeleton, flowWords, icon } from './flow.js';
 
 const $ = (id) => document.getElementById(id);
@@ -615,7 +616,7 @@ document.addEventListener('focusout', (e) => { if (invDirty && e.target.matches?
 $('confirm').addEventListener('close', () => setTimeout(() => { if (invDirty && !busyChoosing()) renderInverter(); }, 0));
 $('plant-btn').addEventListener('click', () => { renderSwitcher(); $('devs').showModal(); loadDevices(true).then(renderSwitcher); });
 $('devs-close').addEventListener('click', () => $('devs').close());
-$('devs-add').addEventListener('click', () => { $('devs').close(); setSub('inverter', 'devices', false); show('inverter'); $('add-plug').open = true; });
+$('devs-add').addEventListener('click', () => { $('devs').close(); setSub('inverter', 'devices', false); show('inverter'); setup.add(); });
 $('devs-list').addEventListener('click', (e) => { const b = e.target.closest('button[data-key]'); if (b) { b.disabled = true; switchTo(b.dataset.key); } });
 
 // Every plug and inverter on the Knox account
@@ -625,7 +626,7 @@ function renderDevices() {
   if (!devices) { el.innerHTML = devError ? `<p class="none">${esc(devError)}</p>` : sk('100%', 86); return; }
   const many = devices.length > 1;
   el.innerHTML = devices.map((p) => `${many ? `<h3>${esc(p.name || 'Plant')}</h3>` : ''}<ul class="devices">${p.plugs.length ? p.plugs.map((g) => `<li class="${g.inverters.some((d) => d.current) ? 'here' : ''}">
-    <div><b>${esc(g.name && g.name !== g.plug ? g.name : 'Wi-Fi plug')}</b><span>${esc(g.plug)}${g.online === null ? '' : g.online ? ', online' : ', offline'}</span></div>
+    <div><b>${esc(g.name && g.name !== g.plug ? g.name : 'Wi-Fi plug')}</b><span>${esc(g.plug)}${g.online === null ? '' : g.online ? ', online' : ', offline'}</span>${session === 'demo' ? '' : `<button type="button" class="text inline" data-plug="${esc(g.plug)}">${g.online === false ? 'Get it back online' : 'Wi-Fi and name'}</button>`}</div>
     ${g.inverters.length ? g.inverters.map((d) => `<div class="inv"><span>Inverter ${esc(d.serial)}</span>${d.current ? '<em>Showing now</em>' : `<button class="text inline" data-key="${esc(d.key)}">Show this one</button>`}<span class="glance">${esc(nb(glance(d, g)))}</span></div>`).join('') : '<div class="inv"><span>No inverter seen behind this plug yet. A new plug can take 15 minutes.</span></div>'}</li>`).join('') : '<li><span>No Wi-Fi plug on this plant yet.</span></li>'}</ul>`).join('') || '<p class="none">Knox lists no plant on this account.</p>';
 }
 async function loadDevices(force = false) {
@@ -634,21 +635,14 @@ async function loadDevices(force = false) {
   renderDevices();
 }
 $('devices').addEventListener('click', (e) => { const b = e.target.closest('button[data-key]'); if (b) { b.disabled = true; switchTo(b.dataset.key); } });
-$('plug-form').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const f = ev.target.elements, msg = $('plug-msg');
-  msg.className = 'formerror'; msg.textContent = 'Asking Knox…'; $('plug-go').disabled = true;
-  try {
-    await api('/api/plug', { method: 'POST', body: { plug: f.plug.value, name: f.name.value }, timeout: 60000 });
-    ev.target.reset(); msg.className = 'formerror good'; msg.textContent = 'Added. A new plug can take 15 minutes to show its inverter.';
-    await loadDevices(true);
-  } catch (e) {
-    $('plug-go').disabled = false;
-    if (e instanceof Stale) return; if (e instanceof SignedOut) return signedOut(e.message);
-    msg.textContent = e instanceof Unreachable ? 'No answer. The plug may still have been added: look at the list in a minute.' : e.message;
-  }
-  $('plug-go').disabled = false;
+const setup = createSetup({
+  $, esc, api, port: isApp ? cap.Plugins?.Plug ?? null : null, signedOut, confirmFirst,
+  kind: (e) => (e instanceof SignedOut ? 'out' : e instanceof Unreachable ? 'away' : e instanceof Stale ? 'stale' : ''),
+  changed: () => { devices = null; loadDevices(true).then(renderSwitcher); },
+  join: (pn) => { $('join-form').elements.plug.value = pn; $('join-msg').textContent = 'The plug has your Wi-Fi details. Now make the account.'; $('join-form').elements.user.focus(); },
 });
+$('add-plug').addEventListener('click', () => setup.add());
+$('devices').addEventListener('click', (e) => { const b = e.target.closest('button[data-plug]'), g = b && devices?.flatMap((p) => p.plugs).find((x) => x.plug === b.dataset.plug); if (g) setup.manage(g); });
 function confirmFirst(title, body, yes) {
   $('confirm-title').textContent = title; $('confirm-body').textContent = body; $('confirm-yes').textContent = yes;
   $('confirm').returnValue = '';
@@ -981,13 +975,13 @@ async function forgetPhone() {
 // Signing in
 function signedOut(message = '') {
   epoch++; loading = false; loadAgain = false; changing = false; pendingDay = null;
-  clearRecords(); $('settings-form').reset(); $('week-prev').disabled = false; $('plug-go').disabled = false;
+  clearRecords(); $('settings-form').reset(); $('week-prev').disabled = false;
   session = ''; plan = null; alerts = []; chat = []; trouble = null; dayIndex = null; inv = null; invError = ''; otherDay = null; otherWeek = null; devices = null; devError = ''; alertsLoaded = false;
   Object.assign(push, { server: null, phone: null, error: '', checked: false });
   for (const k of ['session', 'plan', 'inv', 'lastAlertId', 'tab']) store.set(k, null);
   $('msgs').textContent = ''; $('suggest').hidden = false;
   for (const id of FILLED) $(id).textContent = '';
-  $('plug-form').reset(); $('plug-msg').textContent = '';
+  setup.close();
   if (isApp) cap.Plugins?.Widget?.disconnect?.()?.catch?.(() => {});
   if ($('settings').open) $('settings').close();
   const f = $('login-form').elements;
@@ -1013,7 +1007,8 @@ async function enter(token) {
   await start();
 }
 function joining(yes) { $('login-form').hidden = yes; $('join-form').hidden = !yes; $('login').scrollTop = 0; }
-$('to-join').addEventListener('click', () => { joining(true); $('join-form').elements.plug.focus(); });
+$('join-setup').addEventListener('click', () => setup.beforeAccount($('join-form').elements.plug.value));
+$('to-join').addEventListener('click', () => { joining(true); $('join-wifi').hidden = !(isApp && cap.Plugins?.Plug); $('join-form').elements.plug.focus(); });
 $('to-login').addEventListener('click', () => joining(false));
 $('join-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();

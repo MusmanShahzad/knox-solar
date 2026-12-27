@@ -138,6 +138,7 @@ export class MockTransport implements Transport {
   readonly world: MockWorld;
   private set = new Map<string, string>();
   private plugs = ['W0000000000001'];
+  private names = new Map<string, string>();
   constructor(private readonly nowN: () => Naive = nowNaive) { this.world = new MockWorld(nowN); }
 
   async call(action: string, params: Record<string, string | number> = {}): Promise<any> {
@@ -145,7 +146,7 @@ export class MockTransport implements Transport {
       case 'queryPlants':
         return { plant: [{ pid: '1001', name: 'Demo Home (simulated)', address: { country: 'Pakistan', province: 'Punjab', city: 'Lahore' }, nominalPower: 5000, install: '2025-01-01 00:00:00' }] };
       case 'queryCollectors':
-        return { collector: this.plugs.map((pn, i) => ({ pn, alias: i ? 'Second plug' : 'Main plug', status: 0 })) };
+        return { collector: this.plugs.map((pn, i) => ({ pn, alias: this.names.get(pn) ?? (i ? 'Second plug' : 'Main plug'), status: 0 })) };
       case 'queryCollectorDevices':
         return { dev: [{ devcode: 2451, sn: `MOCKSN000${this.plugs.indexOf(String(params.pn)) + 1}`, devaddr: 1 }] };
       case 'queryDeviceLastData': {
@@ -179,6 +180,9 @@ export class MockTransport implements Transport {
         return { field: MOCK_FIELDS.map(({ now: _n, ...f }) => f) };
       case 'queryDeviceCtrlValue':
         return { val: this.set.get(String(params.id)) ?? MOCK_FIELDS.find((f) => f.id === params.id)?.now };
+      case 'queryCollectorStatus': return { collector: [{ pn: String(params.pn), status: 0 }] };
+      case 'editCollector': this.names.set(String(params.pn), String(params.alias)); return null;
+      case 'restartCollector': return { ret: 0 };
       case 'addCollectorToPlant':
         if (!String(params.pn).startsWith('W00')) throw new ApiError('addCollectorToPlant failed: ERR_COLLECTOR_EXISTED');
         this.plugs.push(String(params.pn));

@@ -216,6 +216,40 @@ export class Accounts {
     u.plans.invalidate();
   }
 
+  /** The number, if that plug is on this account. Nobody else's can be looked up or touched. */
+  private async ownPlug(u: User, plugRaw: unknown): Promise<string> {
+    const pn = typeof plugRaw === 'string' ? plugRaw : '';
+    if (!(await u.inverter.devices()).some((p) => p.plugs.some((g) => g.plug === pn))) throw new HttpError(404, 'That plug is not on your account.');
+    return pn;
+  }
+  async plugOnline(u: User, plug: unknown): Promise<boolean | null> { return u.inverter.plugOnline(await this.ownPlug(u, plug)); }
+
+  async renamePlug(u: User, plug: unknown, nameRaw: unknown): Promise<void> {
+    const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
+    if (!name || name.length > 40) throw new HttpError(400, 'Type a name of up to 40 letters.');
+    if (!/^[\p{L}\p{N} ._-]+$/u.test(name)) throw new HttpError(400, 'Use only letters and numbers in the name.');
+    const pn = await this.ownPlug(u, plug);
+    if ((await this.o.store.count(`rename:${u.id}`, 3600)) > 12) throw new HttpError(429, 'Too many changes. Wait an hour and try again.');
+    try { await u.inverter.renamePlug(pn, name); } catch (e) {
+      if (e instanceof LoginRefused) throw e;
+      if (e instanceof ApiError && /NONE_OPERATION/.test(e.message)) return; // it already had that name
+      if (e instanceof ApiError && /NO_PERMISSION/.test(e.message)) throw new HttpError(422, 'Knox only lets the owner of the plant rename a plug.');
+      throw new HttpError(502, 'Knox did not save the name. Try again in a minute.');
+    }
+  }
+
+  async restartPlug(u: User, plug: unknown): Promise<void> {
+    const pn = await this.ownPlug(u, plug);
+    if ((await this.o.store.count(`restart:${u.id}`, 3600)) > 4) throw new HttpError(429, 'It was restarted several times already. Wait an hour and try again.');
+    let ok: boolean;
+    try { ok = await u.inverter.restartPlug(pn); } catch (e) {
+      if (e instanceof LoginRefused) throw e;
+      if (e instanceof ApiError && /NO_PERMISSION/.test(e.message)) throw new HttpError(422, 'Knox does not let this account restart the plug.');
+      throw new HttpError(502, 'Knox did not answer, so the plug may or may not be restarting.');
+    }
+    if (!ok) throw new HttpError(409, 'The plug could not be reached. Unplug it from the inverter for ten seconds instead.');
+  }
+
   /** Changes one inverter setting, checks that it took, and tells every phone on the account. */
   async setControl(u: User, id: unknown, value: unknown): Promise<{ value: string | null; confirmed: boolean }> {
     const all = await u.inverter.controls(), c = all.find((x) => x.id === id), o = c?.options.find((x) => x.value === value);

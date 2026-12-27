@@ -28,6 +28,8 @@
   <ul>
     <li><b>Your Knox sign-in.</b> Your password is sent once over an encrypted connection, checked with Knox, and not kept. The server keeps your username and a scrambled form of the password that Knox's own system needs, so it can check your inverter while the app is closed. Both are stored encrypted.</li>
     <li><b>Your settings.</b> Panel and battery size, your price per unit, the inverter you chose, and your location if you give one.</li>
+    <li><b>Not your Wi-Fi password.</b> When you connect the inverter's plug to Wi-Fi, the name and password go from your phone straight to the plug. They are not sent to the server and not kept. The app uses Bluetooth and Wi-Fi permission only to reach the plug, never to work out where you are. On Android 11 and older, Android itself asks for location permission before any app may use Bluetooth this way.</li>
+    <li><b>Not your camera.</b> The QR code on the plug is read by Google's own scanner on your phone. The app receives only the number.</li>
     <li><b>Your location, only if you choose.</b> When you tap "Use this phone's location" or type a city, the place is stored rounded to about one kilometre. It is used to fetch the weather forecast and for nothing else. The app does not track where you are.</li>
     <li><b>Alerts and daily totals.</b> The alerts the app sent you, and how much your panels made each day, so it can show your history.</li>
     <li><b>Your phone's notification address.</b> If you turn alerts on, a token that lets the server send notifications to this phone.</li>

@@ -222,6 +222,21 @@ export class InverterClient {
     this.forget();
   }
 
+  /** Is this plug talking to Knox right now? */
+  plugOnline(pn: string): Promise<boolean | null> {
+    return this.cached(`plug:${pn}`, 8, async () => onlineOf((await this.t.call('queryCollectorStatus', { pn }))?.collector?.[0]?.status));
+  }
+
+  async renamePlug(pn: string, alias: string): Promise<void> {
+    await this.t.call('editCollector', { pn, alias }, true);
+    this.forget();
+  }
+
+  /** Restarts the Wi-Fi plug, not the inverter. False when the plug could not be reached. */
+  async restartPlug(pn: string): Promise<boolean> {
+    return numOrNull((await this.t.call('restartCollector', { pn }, true))?.ret) !== 2;
+  }
+
   private async resolveChain(): Promise<Chain> {
     const g = this.gen;
     try {
