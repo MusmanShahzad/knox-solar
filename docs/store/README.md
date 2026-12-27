@@ -68,6 +68,22 @@ Everything the Play Console asks for, in the order it asks. Files named here are
 | App icon | `icon-512.png` | 512 × 512 |
 | Feature graphic | `feature-1024x500.png` | 1024 × 500 |
 | Phone screenshots | `phone-1.png` to `phone-6.png` | 1080 × 1920 |
+| Preview video | `knox-solar-intro.mp4` (in the repository: `docs/video/`) | 1920 × 1080, 38 s |
+
+**Adding the video:** Google Play takes a YouTube link, not a file.
+
+1. Upload `knox-solar-intro.mp4` to YouTube. Set it to **Public** or **Unlisted**, turn **monetisation off**, and do not mark it age-restricted.
+2. Paste its full address (`https://www.youtube.com/watch?v=...`) in **Store listing, Preview video**.
+
+`knox-solar-intro-vertical.mp4` is the same video for Reels, TikTok, Shorts and WhatsApp status.
+
+YouTube title:
+
+> Knox Solar: is your house on sun, battery or WAPDA?
+
+YouTube description:
+
+> See what runs your house, the next 24 hours, and what WAPDA cost you. For homes with a Knox hybrid inverter. Independent app, not made or endorsed by Knox. https://knox-solar.vercel.app
 
 ## 3. App content (the questionnaires)
 
